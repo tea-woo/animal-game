@@ -449,3 +449,13 @@ button { font-family: inherit; color: inherit; }
   #interact { padding: 6px; }
   #top-right #btn-boat { font-size: 15px; }
 }
+
+/* ── 작은 세로 화면(390×844 등) HUD 겹침 방지 ── */
+@media (orientation: portrait) and (max-width: 410px) {
+  :root { --sm: 52px; --md: 58px; --lg: 80px; --joy: 110px; }
+  #actions { right: calc(8px + var(--sar)); bottom: calc(12px + var(--sab)); gap: 7px; }
+  .act-row { gap: 7px; }
+  #joy-base { left: calc(12px + var(--sal)); bottom: calc(16px + var(--sab)); }
+  #joy-knob { width: 48px; height: 48px; margin: -24px 0 0 -24px; }
+  #btn-main .ico { font-size: 30px; }
+}
