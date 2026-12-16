@@ -1,5 +1,32 @@
 // DINO TAMER — 탐험가 플레이어 모델 (걷기·공격·탑승 자세)
-import THREE from './three.js?v=20261216a';
+import THREE from './three.js?v=20261216b';
+
+// iOS Safari는 viewport user-scalable=no를 무시하므로 터치 이벤트 레벨에서 더블탭·핀치 확대를 완전 차단한다.
+// (index.html 인라인 가드 + style.css touch-action + 본 가드의 3중 방어)
+export function installZoomGuards() {
+  const guard = window.__zoomGuard = window.__zoomGuard || { touchEnd: 0, doubleTapBlocked: 0, multiTouchBlocked: 0, gestureBlocked: 0 };
+  let lastTouchEnd = 0;
+  document.addEventListener('touchend', (e) => {
+    guard.touchEnd++;
+    const now = Date.now();
+    const t = e.target;
+    // 버튼·입력 컨트롤은 click 합성 이벤트가 먹통되지 않도록 통과 (컨트롤은 CSS touch-action: manipulation/none으로 이미 줌 차단)
+    const isControl = !!(t && t.closest && t.closest('button, a, input, textarea, select'));
+    if (now - lastTouchEnd <= 350) {
+      guard.lastGapMs = now - lastTouchEnd;
+      if (!isControl) { e.preventDefault(); guard.doubleTapBlocked++; }
+    }
+    lastTouchEnd = now;
+  }, { passive: false });
+  const blockMulti = (e) => {
+    if (e.touches && e.touches.length > 1) { e.preventDefault(); guard.multiTouchBlocked++; }
+  };
+  document.addEventListener('touchstart', blockMulti, { passive: false });
+  document.addEventListener('touchmove', blockMulti, { passive: false });
+  for (const n of ['gesturestart', 'gesturechange', 'gestureend']) {
+    document.addEventListener(n, (e) => { e.preventDefault(); guard.gestureBlocked++; }, { passive: false });
+  }
+}
 
 function mesh(parent, geo, color, x = 0, y = 0, z = 0, opts = {}) {
   const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: opts.roughness ?? 0.8, metalness: 0, flatShading: !!opts.flat }));

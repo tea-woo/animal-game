@@ -1,5 +1,5 @@
 // DINO TAMER — 절차적 캔버스 텍스처 (피부 비늘·무늬, 지면, 빛망울, 하늘, 구름, 하트)
-import THREE from './three.js?v=20261216a';
+import THREE from './three.js?v=20261216b';
 
 function cv(w, h) {
   const c = document.createElement('canvas');

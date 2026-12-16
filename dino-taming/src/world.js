@@ -1,61 +1,101 @@
 // DINO TAMER — 선사시대 오픈 월드 (초원·정글·화산·사막·설원·해변/바다 바이옴)
-import THREE from './three.js?v=20261216a';
-import { clamp, lerp, smoothstep, mulberry32, rgb, mixRgb, TAU } from './util.js?v=20261216a';
-import { groundTexture, skyTexture, cloudTexture, glowTexture } from './textures.js?v=20261216a';
+// 20261216b: 월드 반경 140m → 800m (1,600m × 1,600m, 면적 약 32배) 대확장
+import THREE from './three.js?v=20261216b';
+import { clamp, lerp, smoothstep, mulberry32, rgb, mixRgb, TAU } from './util.js?v=20261216b';
+import { groundTexture, skyTexture, cloudTexture, glowTexture } from './textures.js?v=20261216b';
 
 export const WORLD = {
-  radius: 140,
+  radius: 800,          // 대륙 반경 — 지름 1,600m (기존 280m의 약 5.7배)
+  playRadius: 782,      // 플레이어·공룡 이동 한계 반경
+  boundary: 795,        // 외곽 산맥 시작 반경
+  mountainTop: 945,     // 외곽 산맥 정상 반경
   waterY: -0.55,
-  ocean: { x: 80, z: -56, r: 47, deep: 24 },
-  volcano: { x: -68, z: -62, r: 34 },
-  jungle: { x: 60, z: 54, r: 46 },
-  desert: { x: 2, z: -96, r: 34 },
-  snow: { x: -82, z: 34, r: 46 },
+  // 20261216b 추가: 바다 대확장·심해화 + 설원에서 초원을 가로질러 바다로 흐르는 강
+  ocean: { x: 500, z: -280, r: 370, deep: 230, maxDepth: 36 },
+  river: { width: 16, bank: 30, ribbon: 26, depth: 3.0 },
+  volcano: { x: -390, z: -360, r: 200 },
+  jungle: { x: 350, z: 320, r: 265 },
+  desert: { x: 10, z: -560, r: 200 },
+  snow: { x: -480, z: 200, r: 265 },
   camp: { x: 0, z: 4 },
 };
 
+// 강 경로 — 설원 고원(-365,130)에서 초원을 구불구불 가로질러 바다(235,-130)로 합류
+const RIVER_CTRL = [
+  [-365, 130], [-285, 105], [-205, 55], [-140, 5], [-70, -28], [5, -55], [82, -66], [140, -82], [185, -102], [235, -130],
+];
+const _riverCurve = new THREE.CatmullRomCurve3(RIVER_CTRL.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, 'catmullrom', 0.5);
+export const RIVER = _riverCurve.getPoints(48).map((v) => ({ x: v.x, z: v.z }));
+const RIVER_SEGS = [];
+for (let i = 0; i < RIVER.length - 1; i++) RIVER_SEGS.push([RIVER[i].x, RIVER[i].z, RIVER[i + 1].x, RIVER[i + 1].z]);
+
+/** (x,z)에서 강 중심선까지의 최단 거리(m) — 강 밖 먼 곳은 빠르게 999 반환 */
+export function riverDist(x, z) {
+  if (x < -420 || x > 290 || z < -190 || z > 190) return 999;
+  let best = 1e9;
+  for (let i = 0; i < RIVER_SEGS.length; i++) {
+    const s = RIVER_SEGS[i];
+    const vx = s[2] - s[0], vz = s[3] - s[1];
+    const wx = x - s[0], wz = z - s[1];
+    const L2 = vx * vx + vz * vz || 1;
+    let t = (wx * vx + wz * vz) / L2;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const dx = wx - vx * t, dz = wz - vz * t;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < best) best = d2;
+  }
+  return Math.sqrt(best);
+}
+
 export const BIOMES = {
-  plains: { id: 'plains', name: '초원', icon: '🌾', fog: 0xcfd8bd, near: 95, far: 350, sun: 2.6, sunColor: 0xfff0d0, hemi: 1.15, hemiSky: 0xcfe8ff, hemiGround: 0x6f7a4a, bg: 0x8fc0e0 },
-  jungle: { id: 'jungle', name: '정글', icon: '🌴', fog: 0xa4c79c, near: 55, far: 235, sun: 2.05, sunColor: 0xfff2d8, hemi: 0.95, hemiSky: 0xbfe6cf, hemiGround: 0x3f5a34, bg: 0x8fc0e0 },
-  volcano: { id: 'volcano', name: '화산 지대', icon: '🌋', fog: 0x6e4c40, near: 42, far: 170, sun: 1.85, sunColor: 0xffb68a, hemi: 0.82, hemiSky: 0xd6a58a, hemiGround: 0x3a2a24, bg: 0x3a3330 },
-  desert: { id: 'desert', name: '사막', icon: '🏜️', fog: 0xf0d8a8, near: 85, far: 330, sun: 3.0, sunColor: 0xfff2c8, hemi: 1.25, hemiSky: 0xdff0ff, hemiGround: 0xb99a66, bg: 0x9fc6e6 },
-  snow: { id: 'snow', name: '설원', icon: '❄️', fog: 0xdbe8f4, near: 55, far: 240, sun: 2.2, sunColor: 0xeaf3ff, hemi: 1.3, hemiSky: 0xe6f2ff, hemiGround: 0x9aa8b8, bg: 0xa8c4dc },
-  beach: { id: 'beach', name: '해변', icon: '🏖️', fog: 0xc8e0e8, near: 100, far: 360, sun: 2.8, sunColor: 0xfff4dc, hemi: 1.2, hemiSky: 0xcfeaff, hemiGround: 0xa89a6a, bg: 0x8fc8e8 },
-  ocean: { id: 'ocean', name: '바다', icon: '🌊', fog: 0xbcdcf0, near: 100, far: 380, sun: 2.8, sunColor: 0xfff4dc, hemi: 1.2, hemiSky: 0xcfeaff, hemiGround: 0x3a6a84, bg: 0x8fc8e8 },
+  plains: { id: 'plains', name: '초원', icon: '🌾', fog: 0xcfd8bd, near: 120, far: 440, sun: 2.6, sunColor: 0xfff0d0, hemi: 1.15, hemiSky: 0xcfe8ff, hemiGround: 0x6f7a4a, bg: 0x8fc0e0 },
+  jungle: { id: 'jungle', name: '정글', icon: '🌴', fog: 0xa4c79c, near: 80, far: 340, sun: 2.05, sunColor: 0xfff2d8, hemi: 0.95, hemiSky: 0xbfe6cf, hemiGround: 0x3f5a34, bg: 0x8fc0e0 },
+  volcano: { id: 'volcano', name: '화산 지대', icon: '🌋', fog: 0x6e4c40, near: 70, far: 280, sun: 1.85, sunColor: 0xffb68a, hemi: 0.82, hemiSky: 0xd6a58a, hemiGround: 0x3a2a24, bg: 0x3a3330 },
+  desert: { id: 'desert', name: '사막', icon: '🏜️', fog: 0xf0d8a8, near: 115, far: 430, sun: 3.0, sunColor: 0xfff2c8, hemi: 1.25, hemiSky: 0xdff0ff, hemiGround: 0xb99a66, bg: 0x9fc6e6 },
+  snow: { id: 'snow', name: '설원', icon: '❄️', fog: 0xdbe8f4, near: 85, far: 360, sun: 2.2, sunColor: 0xeaf3ff, hemi: 1.3, hemiSky: 0xe6f2ff, hemiGround: 0x9aa8b8, bg: 0xa8c4dc },
+  beach: { id: 'beach', name: '해변', icon: '🏖️', fog: 0xc8e0e8, near: 130, far: 460, sun: 2.8, sunColor: 0xfff4dc, hemi: 1.2, hemiSky: 0xcfeaff, hemiGround: 0xa89a6a, bg: 0x8fc8e8 },
+  ocean: { id: 'ocean', name: '바다', icon: '🌊', fog: 0xbcdcf0, near: 130, far: 460, sun: 2.8, sunColor: 0xfff4dc, hemi: 1.2, hemiSky: 0xcfeaff, hemiGround: 0x3a6a84, bg: 0x8fc8e8 },
 };
 
 export function heightAt(x, z) {
   const d = Math.hypot(x, z);
-  const flat = smoothstep(10, 40, d);
-  let h = (1.5 * Math.sin(x * 0.042) + 1.2 * Math.cos(z * 0.048) + 0.9 * Math.sin((x + z) * 0.03) + 0.4 * Math.sin(x * 0.11 + z * 0.07)) * flat;
+  const flat = smoothstep(18, 190, d);
+  let h = (0.9 * Math.sin(x * 0.0076) + 0.7 * Math.cos(z * 0.0088) + 0.5 * Math.sin((x + z) * 0.0052) + 0.3 * Math.sin(x * 0.021 + z * 0.013)) * flat;
 
   // 정글 고원
   const dj = Math.hypot(x - WORLD.jungle.x, z - WORLD.jungle.z);
-  h += 1.8 * (1 - smoothstep(8, 54, dj));
+  h += 2.4 * (1 - smoothstep(50, 310, dj));
 
   // 화산
   const dv = Math.hypot(x - WORLD.volcano.x, z - WORLD.volcano.z);
-  const cone = Math.max(0, 1 - smoothstep(2, 40, dv));
-  h += 22 * Math.pow(cone, 1.25);
-  h -= 3.4 * (1 - smoothstep(0, 6.5, dv));
+  const cone = Math.max(0, 1 - smoothstep(14, 235, dv));
+  h += 34 * Math.pow(cone, 1.25);
+  h -= 11 * (1 - smoothstep(0, 30, dv));
 
   // 사막 모래언덕
   const dd = Math.hypot(x - WORLD.desert.x, z - WORLD.desert.z);
-  const wd = 1 - smoothstep(14, 46, dd);
-  h += wd * (1.7 + 1.5 * Math.sin(x * 0.16 + z * 0.05) * Math.cos(z * 0.13));
+  const wd = 1 - smoothstep(60, 270, dd);
+  h += wd * (3.2 + 2.8 * Math.sin(x * 0.03 + z * 0.01) * Math.cos(z * 0.025));
 
   // 설원 고원
   const ds = Math.hypot(x - WORLD.snow.x, z - WORLD.snow.z);
-  const ws = 1 - smoothstep(14, 58, ds);
-  h += ws * (2.6 + 2.2 * Math.sin(x * 0.09) * Math.sin(z * 0.08 + 1) + 1.2 * Math.sin((x + z) * 0.05));
+  const ws = 1 - smoothstep(60, 330, ds);
+  h += ws * (3.4 + 3.0 * Math.sin(x * 0.017) * Math.sin(z * 0.015 + 1) + 1.6 * Math.sin((x + z) * 0.0095));
 
-  // 바다 분지 (해변 → 깊은 바다)
+  // 바다 분지 (해변 → 점점 깊어지는 대양 심해)
   const doo = Math.hypot(x - WORLD.ocean.x, z - WORLD.ocean.z);
   const t = 1 - smoothstep(WORLD.ocean.deep, WORLD.ocean.r, doo);
-  if (t > 0) h = h * (1 - t) - 9.5 * t;
+  if (t > 0) h = h * (1 - t) - WORLD.ocean.maxDepth * Math.pow(t, 1.15);
+
+  // 강: 설원 고원에서 초원을 가로질러 바다로 흐르는 구비진 물결
+  const dr = riverDist(x, z);
+  if (dr < WORLD.river.bank) {
+    const rk = 1 - smoothstep(WORLD.river.width * 0.5, WORLD.river.bank, dr);
+    h = lerp(h, WORLD.waterY - WORLD.river.depth, rk);
+  }
 
   // 세계 외곽 산맥
-  h += 36 * smoothstep(140, 174, d);
+  h += 58 * smoothstep(WORLD.boundary, WORLD.mountainTop, d);
   return h;
 }
 
@@ -65,12 +105,12 @@ export function isDeepWater(x, z) { return heightAt(x, z) < WORLD.waterY - 1.1; 
 export function biomeAt(x, z) {
   const h = heightAt(x, z);
   const doo = Math.hypot(x - WORLD.ocean.x, z - WORLD.ocean.z);
-  if (doo < WORLD.ocean.r + 8 && h < WORLD.waterY + 0.15) return BIOMES.ocean;
-  if (doo < WORLD.ocean.r + 9 && h < WORLD.waterY + 2.3) return BIOMES.beach;
-  if (Math.hypot(x - WORLD.volcano.x, z - WORLD.volcano.z) < 36) return BIOMES.volcano;
-  if (Math.hypot(x - WORLD.jungle.x, z - WORLD.jungle.z) < 46) return BIOMES.jungle;
-  if (Math.hypot(x - WORLD.snow.x, z - WORLD.snow.z) < 48) return BIOMES.snow;
-  if (Math.hypot(x - WORLD.desert.x, z - WORLD.desert.z) < 36) return BIOMES.desert;
+  if (doo < WORLD.ocean.r + 46 && h < WORLD.waterY + 0.15) return BIOMES.ocean;
+  if (doo < WORLD.ocean.r + 52 && h < WORLD.waterY + 2.3) return BIOMES.beach;
+  if (Math.hypot(x - WORLD.volcano.x, z - WORLD.volcano.z) < 200) return BIOMES.volcano;
+  if (Math.hypot(x - WORLD.jungle.x, z - WORLD.jungle.z) < 265) return BIOMES.jungle;
+  if (Math.hypot(x - WORLD.snow.x, z - WORLD.snow.z) < 265) return BIOMES.snow;
+  if (Math.hypot(x - WORLD.desert.x, z - WORLD.desert.z) < 200) return BIOMES.desert;
   if (h > 20) return BIOMES.snow;
   return BIOMES.plains;
 }
@@ -529,14 +569,14 @@ export function buildWorld(scene) {
 
   // 하늘
   const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(430, 32, 16),
+    new THREE.SphereGeometry(1400, 32, 16),
     new THREE.MeshBasicMaterial({ map: skyTexture(), side: THREE.BackSide, fog: false, depthWrite: false })
   );
   sky.rotation.y = 1.4;
   sky.renderOrder = -10;
   root.add(sky);
   scene.background = new THREE.Color(0x8fc0e0);
-  scene.fog = new THREE.Fog(0xcfd8bd, 95, 350);
+  scene.fog = new THREE.Fog(0xcfd8bd, 120, 440);
 
   // 조명
   const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x6f7a4a, 1.05);
@@ -548,8 +588,8 @@ export function buildWorld(scene) {
   fill.position.set(-60, 40, -70);
   scene.add(fill);
 
-  // 지면
-  const SEG = 128, SIZE = 380;
+  // 지면 — 2,400m 사각 평면(외곽 산맥 너머까지) · 200×200 세그먼트(12m 격자)
+  const SEG = 200, SIZE = 2400;
   const gg = new THREE.PlaneGeometry(SIZE, SIZE, SEG, SEG);
   gg.rotateX(-Math.PI / 2);
   const pos = gg.attributes.position;
@@ -567,61 +607,84 @@ export function buildWorld(scene) {
     const h = heightAt(x, z);
     pos.setY(i, h);
 
-    const n1 = 0.5 + 0.5 * Math.sin(x * 0.13 + z * 0.07) * Math.cos(z * 0.11 - x * 0.05);
-    const n2 = 0.5 + 0.5 * Math.sin(x * 0.41 + 1.3) * Math.sin(z * 0.37 + 0.4);
+    const n1 = 0.5 + 0.5 * Math.sin(x * 0.022 + z * 0.012) * Math.cos(z * 0.019 - x * 0.009);
+    const n2 = 0.5 + 0.5 * Math.sin(x * 0.07 + 1.3) * Math.sin(z * 0.063 + 0.4);
     let c = mixRgb(cGrassA, cGrassB, n1 * 0.75 + n2 * 0.25);
 
     const dj = Math.hypot(x - WORLD.jungle.x, z - WORLD.jungle.z);
-    const wj = 1 - smoothstep(10, 52, dj);
+    const wj = 1 - smoothstep(50, 300, dj);
     if (wj > 0) c = mixRgb(c, mixRgb(cJungleA, cJungleB, n2), wj * 0.95);
 
     const dv = Math.hypot(x - WORLD.volcano.x, z - WORLD.volcano.z);
-    const wv = 1 - smoothstep(12, 40, dv);
-    if (wv > 0) c = mixRgb(c, mixRgb(cVolcA, cVolcB, clamp(1 - dv / 16, 0, 1) * 0.7 + n2 * 0.3), wv);
+    const wv = 1 - smoothstep(55, 235, dv);
+    if (wv > 0) c = mixRgb(c, mixRgb(cVolcA, cVolcB, clamp(1 - dv / 92, 0, 1) * 0.7 + n2 * 0.3), wv);
 
     const dd = Math.hypot(x - WORLD.desert.x, z - WORLD.desert.z);
-    const wd = 1 - smoothstep(12, 44, dd);
+    const wd = 1 - smoothstep(55, 255, dd);
     if (wd > 0) {
-      const dune = 0.5 + 0.5 * Math.sin(x * 0.16 + z * 0.05) * Math.cos(z * 0.13 + 0.6);
+      const dune = 0.5 + 0.5 * Math.sin(x * 0.03 + z * 0.01) * Math.cos(z * 0.025 + 0.6);
       c = mixRgb(c, mixRgb(cDesertA, cDesertB, dune * 0.8 + n2 * 0.2), wd);
     }
 
     const ds = Math.hypot(x - WORLD.snow.x, z - WORLD.snow.z);
-    const ws = 1 - smoothstep(12, 50, ds);
+    const ws = 1 - smoothstep(55, 290, ds);
     if (ws > 0) c = mixRgb(c, mixRgb(cSnowA, cSnowB, n1 * 0.7 + n2 * 0.3), ws);
 
     // 바다 기슭 모래 / 수중
     const doo = Math.hypot(x - WORLD.ocean.x, z - WORLD.ocean.z);
-    if (doo < 58) {
+    if (doo < WORLD.ocean.r + 70) {
       const shore = 1 - smoothstep(WORLD.waterY + 2.6, WORLD.waterY + 0.3, h);
-      const shoreW = clamp(shore, 0, 1) * (1 - smoothstep(50, 58, doo));
+      const shoreW = clamp(shore, 0, 1) * (1 - smoothstep(WORLD.ocean.r + 25, WORLD.ocean.r + 70, doo));
       if (shoreW > 0) c = mixRgb(c, mixRgb(cSand, cSand2, n2), shoreW);
       if (h < WORLD.waterY - 0.15) c = mixRgb(cMud, c, 0.15);
     }
 
-    if (h > 16 && doo > 48) {
-      c = mixRgb(c, cRock, smoothstep(16, 30, h));
-      c = mixRgb(c, cPeak, smoothstep(30, 50, h) * 0.9);
+    if (h > 18 && doo > WORLD.ocean.r + 30) {
+      c = mixRgb(c, cRock, smoothstep(18, 32, h));
+      c = mixRgb(c, cPeak, smoothstep(34, 58, h) * 0.9);
     }
     const sh = 0.92 + n2 * 0.12;
     colors[i * 3] = c[0] * sh; colors[i * 3 + 1] = c[1] * sh; colors[i * 3 + 2] = c[2] * sh;
   }
   gg.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   gg.computeVertexNormals();
-  const ground = new THREE.Mesh(gg, new THREE.MeshStandardMaterial({ vertexColors: true, map: groundTexture(), roughness: 1, metalness: 0 }));
+  const ground = new THREE.Mesh(gg, new THREE.MeshStandardMaterial({ vertexColors: true, map: groundTexture(200), roughness: 1, metalness: 0 }));
   root.add(ground);
 
   // 바다 물
   const water = new THREE.Mesh(
-    new THREE.CircleGeometry(48, 64),
+    new THREE.CircleGeometry(WORLD.ocean.r + 26, 96),
     new THREE.MeshStandardMaterial({ color: 0x2f8fc4, transparent: true, opacity: 0.86, roughness: 0.1, metalness: 0.4, depthWrite: false })
   );
   water.rotation.x = -Math.PI / 2;
   water.position.set(WORLD.ocean.x, WORLD.waterY, WORLD.ocean.z);
   root.add(water);
+
+  // 강 물 메시 — 같은 강 경로를 따라 흐르는 리본 (수면은 바다와 같은 높이)
+  {
+    const pts = RIVER, hw = WORLD.river.ribbon;
+    const rpos = [], ridx = [], ruv = [];
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i], a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+      let tx = b.x - a.x, tz = b.z - a.z; const tl = Math.hypot(tx, tz) || 1; tx /= tl; tz /= tl;
+      const nx = -tz, nz = tx;
+      rpos.push(p.x + nx * hw, 0, p.z + nz * hw, p.x - nx * hw, 0, p.z - nz * hw);
+      ruv.push(0, i * 0.25, 1, i * 0.25);
+      if (i < pts.length - 1) { const k = i * 2; ridx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); }
+    }
+    const rg = new THREE.BufferGeometry();
+    rg.setAttribute('position', new THREE.Float32BufferAttribute(rpos, 3));
+    rg.setAttribute('uv', new THREE.Float32BufferAttribute(ruv, 2));
+    rg.setIndex(ridx);
+    rg.computeVertexNormals();
+    const riverMesh = new THREE.Mesh(rg, new THREE.MeshStandardMaterial({ color: 0x3aa2d6, transparent: true, opacity: 0.86, roughness: 0.12, metalness: 0.35, depthWrite: false, side: THREE.DoubleSide }));
+    riverMesh.position.y = WORLD.waterY + 0.025;
+    riverMesh.renderOrder = 1;
+    root.add(riverMesh);
+  }
   // 깊은 바다 색 그라데이션 (중앙 짙은 원)
   const deepWater = new THREE.Mesh(
-    new THREE.CircleGeometry(26, 40),
+    new THREE.CircleGeometry(WORLD.ocean.deep * 1.12, 56),
     new THREE.MeshBasicMaterial({ color: 0x14588a, transparent: true, opacity: 0.5, depthWrite: false })
   );
   deepWater.rotation.x = -Math.PI / 2;
@@ -629,12 +692,13 @@ export function buildWorld(scene) {
   root.add(deepWater);
   const rippleMat = new THREE.MeshBasicMaterial({ color: 0xcfeeff, transparent: true, opacity: 0.35, depthWrite: false });
   const ripples = [];
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < 14; i++) {
     const r = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 40), rippleMat.clone());
     r.rotation.x = -Math.PI / 2;
-    const a = rng() * TAU, d = Math.sqrt(rng()) * 36;
+    const a = rng() * TAU, d = Math.sqrt(rng()) * WORLD.ocean.r * 0.8;
     const rx = WORLD.ocean.x + Math.cos(a) * d, rz = WORLD.ocean.z + Math.sin(a) * d;
     r.position.set(rx, WORLD.waterY + 0.05, rz);
+    r.scale.setScalar(2.4 + rng() * 2.2);
     r.userData = { t: rng() * 5, x: rx, z: rz };
     root.add(r); ripples.push(r);
   }
@@ -642,51 +706,51 @@ export function buildWorld(scene) {
   // 화산 분화구 용암 + 연기 + 불씨
   const vTop = heightAt(WORLD.volcano.x, WORLD.volcano.z);
   const lavaMat = new THREE.MeshBasicMaterial({ color: 0xff6a1a, toneMapped: false });
-  const lava = new THREE.Mesh(new THREE.CircleGeometry(5.6, 26), lavaMat);
+  const lava = new THREE.Mesh(new THREE.CircleGeometry(24, 32), lavaMat);
   lava.rotation.x = -Math.PI / 2;
   lava.position.set(WORLD.volcano.x, vTop + 0.25, WORLD.volcano.z);
   root.add(lava);
-  const lavaLight = new THREE.PointLight(0xff7a2a, 900, 95, 1.6);
-  lavaLight.position.set(WORLD.volcano.x, vTop + 4, WORLD.volcano.z);
+  const lavaLight = new THREE.PointLight(0xff7a2a, 5200, 320, 1.6);
+  lavaLight.position.set(WORLD.volcano.x, vTop + 8, WORLD.volcano.z);
   root.add(lavaLight);
   const craterGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture('255,140,50'), transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending }));
-  craterGlow.scale.set(34, 34, 1);
-  craterGlow.position.set(WORLD.volcano.x, vTop + 2.5, WORLD.volcano.z);
+  craterGlow.scale.set(112, 112, 1);
+  craterGlow.position.set(WORLD.volcano.x, vTop + 8, WORLD.volcano.z);
   root.add(craterGlow);
   for (let k = 0; k < 4; k++) {
     const a = k * 1.57 + 0.6 + rng() * 0.4;
     const pts = [];
-    for (let i = 0; i <= 7; i++) {
-      const d = 4.5 + i * 2.4;
-      const x = WORLD.volcano.x + Math.cos(a) * d + Math.sin(i * 1.3 + k) * 1.1;
-      const z = WORLD.volcano.z + Math.sin(a) * d + Math.cos(i * 1.1 + k) * 1.1;
-      pts.push(new THREE.Vector3(x, heightAt(x, z) + 0.18, z));
+    for (let i = 0; i <= 8; i++) {
+      const d = 16 + i * 8.5;
+      const x = WORLD.volcano.x + Math.cos(a) * d + Math.sin(i * 1.3 + k) * 3.2;
+      const z = WORLD.volcano.z + Math.sin(a) * d + Math.cos(i * 1.1 + k) * 3.2;
+      pts.push(new THREE.Vector3(x, heightAt(x, z) + 0.35, z));
     }
     const curve = new THREE.CatmullRomCurve3(pts);
-    root.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.42, 5, false), lavaMat));
+    root.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 26, 1.2, 6, false), lavaMat));
   }
   const smokeTex = cloudTexture();
   const smokes = [];
   for (let i = 0; i < 14; i++) {
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: smokeTex, color: 0x5c544e, transparent: true, opacity: 0.4, depthWrite: false }));
-    s.userData = { t: i / 14, ox: (rng() - 0.5) * 5, oz: (rng() - 0.5) * 5, drift: (rng() - 0.5) * 6 };
+    s.userData = { t: i / 14, ox: (rng() - 0.5) * 26, oz: (rng() - 0.5) * 26, drift: (rng() - 0.5) * 16 };
     root.add(s); smokes.push(s);
   }
   const embers = [];
-  for (let i = 0; i < 24; i++) {
+  for (let i = 0; i < 36; i++) {
     const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture('255,150,60'), transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending }));
-    s.userData = { t: rng(), sp: 0.08 + rng() * 0.1, ox: (rng() - 0.5) * 10, oz: (rng() - 0.5) * 10, ph: rng() * TAU };
+    s.userData = { t: rng(), sp: 0.05 + rng() * 0.07, ox: (rng() - 0.5) * 34, oz: (rng() - 0.5) * 34, ph: rng() * TAU };
     root.add(s); embers.push(s);
   }
   // 구름
   const clouds = [];
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 16; i++) {
     const c = new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTexture(), transparent: true, opacity: 0.85, depthWrite: false, fog: false }));
-    const a = rng() * TAU, d = 120 + rng() * 180;
-    c.position.set(Math.cos(a) * d, 60 + rng() * 36, Math.sin(a) * d);
-    const w = 60 + rng() * 70;
+    const a = rng() * TAU, d = 350 + rng() * 700;
+    c.position.set(Math.cos(a) * d, 180 + rng() * 110, Math.sin(a) * d);
+    const w = 190 + rng() * 220;
     c.scale.set(w, w * 0.42, 1);
-    c.userData = { sp: 0.6 + rng() * 0.9 };
+    c.userData = { sp: 2.0 + rng() * 2.4 };
     root.add(c); clouds.push(c);
   }
 
@@ -778,20 +842,31 @@ export function buildWorld(scene) {
     place(fg, -6.6, 1.2, 0.3);
   }
 
-  /* ── 식생·바위 배치 ─────────────────────────────── */
+  /* ── 식생·바위 배치 (확장 대륙용 · 공간 해시 배치 + 거리 컬링 + 정적 행렬 고정) ── */
+  const props = [];
+  const PROP_CULL2 = 300 * 300; // 300m 밖 정적 소품은 숨겨 드로우콜 절약 (프러스텀 컬링과 이중)
+  const freezeStatics = (obj) => { obj.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false; }); };
   const obstacles = [];
+  const GRID = 24;
+  const grid = new Map();
+  const gKey = (cx, cz) => cx + ',' + cz;
   function spotOk(x, z, r) {
-    if (Math.hypot(x, z) > 136) return false;
+    if (Math.hypot(x, z) > WORLD.playRadius - 8) return false;
     if (heightAt(x, z) < WORLD.waterY + 0.45) return false;
-    if (Math.hypot(x - 0, z - 2) < 14) return false;
-    if (Math.hypot(x - WORLD.volcano.x, z - WORLD.volcano.z) < 5.5) return false;
-    for (const o of obstacles) {
-      const dx = o.x - x, dz = o.z - z;
-      if (dx * dx + dz * dz < (o.r + r) * (o.r + r)) return false;
+    if (Math.hypot(x - 0, z - 2) < 30) return false;
+    if (Math.hypot(x - WORLD.volcano.x, z - WORLD.volcano.z) < 34) return false;
+    const cx = Math.floor(x / GRID), cz = Math.floor(z / GRID);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+      const arr = grid.get(gKey(cx + i, cz + j));
+      if (!arr) continue;
+      for (const o of arr) {
+        const dx = o.x - x, dz = o.z - z;
+        if (dx * dx + dz * dz < (o.r + r) * (o.r + r)) return false;
+      }
     }
     return true;
   }
-  function scatter(count, r, zoneFn, buildFn, minGap) {
+  function scatter(count, r, zoneFn, buildFn, minGap, acceptFn) {
     let placed = 0, tries = 0;
     while (placed < count && tries < count * 36) {
       tries++;
@@ -800,38 +875,60 @@ export function buildWorld(scene) {
         const a = rng() * TAU, d = Math.sqrt(rng()) * r;
         const c = zoneFn();
         x = c.x + Math.cos(a) * d; z = c.z + Math.sin(a) * d;
-        ok = spotOk(x, z, minGap);
+        ok = spotOk(x, z, minGap) && (!acceptFn || acceptFn(x, z));
       }
       if (!ok) continue;
       const obj = buildFn();
       obj.position.set(x, heightAt(x, z) - 0.08, z);
       obj.rotation.y = rng() * TAU;
+      freezeStatics(obj);
       root.add(obj);
       obstacles.push({ x, z, r: minGap });
+      const kx = Math.floor(x / GRID), kz = Math.floor(z / GRID);
+      const gk = gKey(kx, kz);
+      if (!grid.has(gk)) grid.set(gk, []);
+      grid.get(gk).push({ x, z, r: minGap });
+      props.push({ obj, x, z });
       placed++;
     }
   }
   const C = WORLD.camp;
   const O = WORLD.ocean, V = WORLD.volcano, J = WORLD.jungle, D = WORLD.desert, S = WORLD.snow;
+  const inZone = (b, f = 0.92) => (x, z) => Math.hypot(x - b.x, z - b.z) < b.r * f;
+  // 초원 소품은 다른 바이옴 영역과 바다·캠프를 피해 배치
+  const alongRiver = (x, z) => { const d = riverDist(x, z); return d > WORLD.river.ribbon * 0.92 && d < WORLD.river.ribbon * 2.5; };
+  const riverPoint = () => { const p = RIVER[Math.floor(rng() * RIVER.length)]; return { x: p.x, z: p.z }; };
+  const inPlains = (x, z) => {
+    if (Math.hypot(x - V.x, z - V.z) < V.r * 0.92) return false;
+    if (Math.hypot(x - J.x, z - J.z) < J.r * 0.92) return false;
+    if (Math.hypot(x - D.x, z - D.z) < D.r * 0.92) return false;
+    if (Math.hypot(x - S.x, z - S.z) < S.r * 0.92) return false;
+    if (Math.hypot(x - O.x, z - O.z) < O.r + 18) return false;
+    if (Math.hypot(x, z - 4) < 44) return false;
+    return true;
+  };
 
   // 야자수 — 정글 + 해변 + 초원
-  scatter(28, 42, () => J, () => makePalm(rng, 0.95 + rng() * 0.35), 2.2);
-  scatter(22, 58, () => O, () => makePalm(rng, 0.85 + rng() * 0.35), 2.3);
-  scatter(7, 60, () => C, () => makePalm(rng, 0.9 + rng() * 0.3), 2.4);
+  scatter(52, 230, () => J, () => makePalm(rng, 0.95 + rng() * 0.35), 2.2);
+  scatter(56, 430, () => O, () => makePalm(rng, 0.85 + rng() * 0.35), 2.3);
+  scatter(16, 430, () => C, () => makePalm(rng, 0.9 + rng() * 0.3), 2.4, inPlains);
+  // 강변 식생 — 강을 따라 완충지대 숲
+  scatter(20, 34, riverPoint, () => makePalm(rng, 0.85 + rng() * 0.3), 2.2, alongRiver);
   // 소나무 — 초원 + 설원(눈 덮인 소나무) + 정글
-  scatter(22, 72, () => C, () => makePine(rng, 0.85 + rng() * 0.55), 2.2);
-  scatter(26, 46, () => S, () => makePine(rng, 0.9 + rng() * 0.6, true), 2.3);
-  scatter(6, 40, () => J, () => makePine(rng, 0.9 + rng() * 0.4), 2.3);
-  // 활엽수 — 정글 + 초원 + 사막 오아시스(가을빛)
-  scatter(20, 42, () => J, () => makeBroadleaf(rng, 0.9 + rng() * 0.55), 2.3);
-  scatter(16, 80, () => C, () => makeBroadleaf(rng, 0.85 + rng() * 0.5), 2.3);
-  scatter(5, 30, () => ({ x: D.x + 12, z: D.z + 14 }), () => makeBroadleaf(rng, 0.8 + rng() * 0.4, true), 2.4);
+  scatter(48, 430, () => C, () => makePine(rng, 0.85 + rng() * 0.55), 2.2, inPlains);
+  scatter(56, 255, () => S, () => makePine(rng, 0.9 + rng() * 0.6, true), 2.3, inZone(S));
+  scatter(16, 230, () => J, () => makePine(rng, 0.9 + rng() * 0.4), 2.3);
+  // 활엽수 — 정글 + 초원 + 사막 오아시스(가을빛) + 강변
+  scatter(44, 230, () => J, () => makeBroadleaf(rng, 0.9 + rng() * 0.55), 2.3);
+  scatter(38, 480, () => C, () => makeBroadleaf(rng, 0.85 + rng() * 0.5), 2.3, inPlains);
+  scatter(28, 36, riverPoint, () => makeBroadleaf(rng, 0.85 + rng() * 0.5), 2.2, alongRiver);
+  scatter(8, 95, () => ({ x: D.x + 65, z: D.z + 75 }), () => makeBroadleaf(rng, 0.8 + rng() * 0.4, true), 2.4);
   // 고사목 — 화산 + 사막
-  scatter(9, 30, () => V, () => makeDeadTree(rng, 0.9 + rng() * 0.5), 2.0);
-  scatter(6, 30, () => D, () => makeDeadTree(rng, 0.8 + rng() * 0.4), 2.0);
+  scatter(20, 180, () => V, () => makeDeadTree(rng, 0.9 + rng() * 0.5), 2.0, inZone(V, 0.86));
+  scatter(16, 175, () => D, () => makeDeadTree(rng, 0.8 + rng() * 0.4), 2.0, inZone(D, 0.86));
   // 선인장 + 마른 덤불 — 사막
-  scatter(22, 32, () => D, () => makeCactus(rng, 0.85 + rng() * 0.55), 1.6);
-  scatter(10, 30, () => D, () => makeDryBush(rng, 0.9 + rng() * 0.5), 1.0);
+  scatter(44, 180, () => D, () => makeCactus(rng, 0.85 + rng() * 0.55), 1.6, inZone(D, 0.88));
+  scatter(20, 170, () => D, () => makeDryBush(rng, 0.9 + rng() * 0.5), 1.0, inZone(D, 0.86));
 
   // 바위
   const rockMatByZone = (zone) => {
@@ -842,33 +939,36 @@ export function buildWorld(scene) {
     return rng() < 0.3 ? 'warm' : rng() < 0.12 ? 'red' : 'gray';
   };
   const rockKind = () => ['boulder', 'boulder', 'slab', 'spire', 'small'][Math.floor(rng() * 5)];
-  scatter(16, 34, () => V, () => makeRock(rng, rng() < 0.5 ? 'spire' : rockKind(), rockMatByZone('volcano')), 2.6);
-  scatter(16, 42, () => J, () => makeRock(rng, rockKind(), rockMatByZone('jungle')), 2.2);
-  scatter(26, 92, () => C, () => makeRock(rng, rockKind(), rockMatByZone('plains')), 2.0);
-  scatter(20, 32, () => D, () => makeRock(rng, rng() < 0.4 ? 'spire' : rockKind(), rockMatByZone('desert')), 2.2);
-  scatter(20, 44, () => S, () => makeRock(rng, rockKind(), rockMatByZone('snow')), 2.3);
-  scatter(16, 58, () => O, () => makeRock(rng, rng() < 0.5 ? 'slab' : rockKind(), rng() < 0.5 ? 'warm' : 'gray'), 2.3);
-  scatter(16, 88, () => C, () => makeRock(rng, 'small', rockMatByZone('plains')), 1.2);
-  // 외곽 거대 바위
-  for (let i = 0; i < 20; i++) {
-    const a = (i / 20) * TAU + 0.2;
-    const d = 136 + rng() * 12;
+  scatter(26, 180, () => V, () => makeRock(rng, rng() < 0.5 ? 'spire' : rockKind(), rockMatByZone('volcano')), 2.6, inZone(V, 0.86));
+  scatter(30, 230, () => J, () => makeRock(rng, rockKind(), rockMatByZone('jungle')), 2.2);
+  scatter(46, 500, () => C, () => makeRock(rng, rockKind(), rockMatByZone('plains')), 2.0, inPlains);
+  scatter(34, 180, () => D, () => makeRock(rng, rng() < 0.4 ? 'spire' : rockKind(), rockMatByZone('desert')), 2.2, inZone(D, 0.88));
+  scatter(36, 245, () => S, () => makeRock(rng, rockKind(), rockMatByZone('snow')), 2.3, inZone(S));
+  scatter(34, 430, () => O, () => makeRock(rng, rng() < 0.5 ? 'slab' : rockKind(), rng() < 0.5 ? 'warm' : 'gray'), 2.3);
+  scatter(30, 500, () => C, () => makeRock(rng, 'small', rockMatByZone('plains')), 1.2, inPlains);
+  // 외곽 거대 바위 (외곽 산맥 기슭)
+  for (let i = 0; i < 28; i++) {
+    const a = (i / 28) * TAU + 0.2;
+    const d = WORLD.boundary - 8 + rng() * 24;
     const x = Math.cos(a) * d, z = Math.sin(a) * d;
     const rk = makeRock(rng, rng() < 0.55 ? 'spire' : 'boulder', rng() < 0.5 ? 'gray' : 'warm');
-    rk.scale.setScalar(2.0 + rng() * 1.6);
-    rk.position.set(x, heightAt(x, z) - 0.3, z);
+    rk.scale.setScalar(3.2 + rng() * 3.0);
+    rk.position.set(x, heightAt(x, z) - 0.5, z);
     rk.rotation.y = rng() * TAU;
+    freezeStatics(rk);
     root.add(rk);
+    props.push({ obj: rk, x, z });
   }
 
   // 양치식물 & 덤불
-  scatter(40, 42, () => J, () => makeFern(rng, 0.9 + rng() * 0.6), 1.2);
-  scatter(24, 74, () => C, () => makeFern(rng, 0.8 + rng() * 0.5), 1.2);
-  scatter(20, 62, () => C, () => makeBush(rng, 0.85 + rng() * 0.5), 1.4);
-  scatter(12, 40, () => J, () => makeBush(rng, 0.9 + rng() * 0.5), 1.4);
-  scatter(14, 44, () => S, () => makeRock(rng, 'small', 'snow'), 1.2);
+  scatter(64, 230, () => J, () => makeFern(rng, 0.9 + rng() * 0.6), 1.2);
+  scatter(34, 430, () => C, () => makeFern(rng, 0.8 + rng() * 0.5), 1.2, inPlains);
+  scatter(24, 34, riverPoint, () => makeFern(rng, 0.9 + rng() * 0.5), 1.2, alongRiver);
+  scatter(36, 440, () => C, () => makeBush(rng, 0.85 + rng() * 0.5), 1.4, inPlains);
+  scatter(26, 230, () => J, () => makeBush(rng, 0.9 + rng() * 0.5), 1.4);
+  scatter(26, 245, () => S, () => makeRock(rng, 'small', 'snow'), 1.2, inZone(S));
   // 조개 껍질 (해변)
-  scatter(18, 54, () => O, () => makeShell(), 1.2);
+  scatter(34, 430, () => O, () => makeShell(), 1.2);
 
   /* ── 업데이트 ─────────────────────────────────── */
   const state = { biome: 'plains' };
@@ -878,7 +978,7 @@ export function buildWorld(scene) {
     for (const r of ripples) {
       r.userData.t += dt;
       const t = (r.userData.t % 5) / 5;
-      r.scale.setScalar(0.6 + t * 4.2);
+      r.scale.setScalar(2.6 + t * 14);
       r.material.opacity = 0.34 * (1 - t);
       r.position.set(r.userData.x, WORLD.waterY + 0.06, r.userData.z);
     }
@@ -894,11 +994,11 @@ export function buildWorld(scene) {
       u.t = (u.t + dt * 0.085) % 1;
       const t = u.t;
       s.position.set(
-        WORLD.volcano.x + u.ox * (0.4 + t * 2.2) + u.drift * t * 4,
-        vTop + 3 + t * 46,
-        WORLD.volcano.z + u.oz * (0.4 + t * 2.2) + t * 8
+        WORLD.volcano.x + u.ox * (0.5 + t * 3.4) + u.drift * t * 10,
+        vTop + 8 + t * 150,
+        WORLD.volcano.z + u.oz * (0.5 + t * 3.4) + t * 26
       );
-      const sc = 5 + t * 26;
+      const sc = 18 + t * 78;
       s.scale.set(sc, sc * 0.72, 1);
       s.material.opacity = 0.46 * Math.sin(Math.min(1, t * 1.15) * Math.PI) * (1 - t * 0.35);
       s.material.rotation = t * 0.8 + i;
@@ -906,20 +1006,27 @@ export function buildWorld(scene) {
     for (const s of embers) {
       const u = s.userData;
       u.t += dt * u.sp;
-      if (u.t > 1) { u.t = 0; u.ox = (Math.random() - 0.5) * 10; u.oz = (Math.random() - 0.5) * 10; }
+      if (u.t > 1) { u.t = 0; u.ox = (Math.random() - 0.5) * 34; u.oz = (Math.random() - 0.5) * 34; }
       const t = u.t;
       s.position.set(
-        WORLD.volcano.x + u.ox * (0.5 + t) + Math.sin(time * 2 + u.ph) * 0.8,
-        vTop + 1 + t * 20,
-        WORLD.volcano.z + u.oz * (0.5 + t) + Math.cos(time * 1.7 + u.ph) * 0.8
+        WORLD.volcano.x + u.ox * (0.5 + t) + Math.sin(time * 2 + u.ph) * 2.4,
+        vTop + 1 + t * 60,
+        WORLD.volcano.z + u.oz * (0.5 + t) + Math.cos(time * 1.7 + u.ph) * 2.4
       );
-      const sc = 0.5 + Math.sin(t * Math.PI) * 1.1;
+      const sc = 1.6 + Math.sin(t * Math.PI) * 3.8;
       s.scale.set(sc, sc, 1);
       s.material.opacity = (1 - t) * 0.95;
     }
     for (const c of clouds) {
       c.position.x += c.userData.sp * dt;
-      if (c.position.x > 330) c.position.x = -330;
+      if (c.position.x > 1100) c.position.x = -1100;
+    }
+    // 정적 소품 거리 컬링 (300m 밖은 숨겨 드로우콜 억제 · 프러스텀 컬링과 병행)
+    for (let i = 0; i < props.length; i++) {
+      const p = props[i];
+      const dx = p.x - (playerPos ? playerPos.x : 0), dz = p.z - (playerPos ? playerPos.z : 0);
+      const vis = dx * dx + dz * dz < PROP_CULL2;
+      if (p.obj.visible !== vis) p.obj.visible = vis;
     }
     // 눈 / 모래 먼지 (플레이어 주변)
     const px = playerPos ? playerPos.x : 0, pz = playerPos ? playerPos.z : 0, py = playerPos ? playerPos.y : 0;

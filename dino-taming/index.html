@@ -10,7 +10,25 @@
 <meta name="description" content="DINO TAMER — 선사시대 공룡·익룡·해양생물을 길들이고 타고 다니는 3D 오픈 월드 모바일 게임" />
 <title>DINO TAMER · 3D 공룡 길들이기</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦖</text></svg>" />
-<link rel="stylesheet" href="./style.css?v=20261216a" />
+<link rel="stylesheet" href="./style.css?v=20261216b" />
+<script>
+// iOS Safari 더블탭·핀치 확대 1차 방어선 (모듈 로드 전부터 즉시 차단)
+(function () {
+  var last = 0;
+  document.addEventListener('touchend', function (e) {
+    var now = Date.now();
+    var t = e.target;
+    var ctrl = !!(t && t.closest && t.closest('button, a, input, textarea, select'));
+    if (now - last <= 350 && !ctrl) e.preventDefault();
+    last = now;
+  }, { passive: false });
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (n) {
+    document.addEventListener(n, function (e) { e.preventDefault(); }, { passive: false });
+  });
+  document.addEventListener('touchstart', function (e) { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  document.addEventListener('touchmove', function (e) { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
+})();
+</script>
 <script type="importmap">
 {
   "imports": {
@@ -64,6 +82,9 @@
 
     <!-- 액션 버튼 -->
     <div id="actions">
+      <div class="act-row row-sprint">
+        <button id="btn-sprint" class="rnd sm sprint" type="button" aria-label="달리기" aria-pressed="false"><span class="ico">🏃</span><span class="lb">달리기</span></button>
+      </div>
       <div class="act-row row-top">
         <button id="btn-item1" class="rnd sm" type="button"><span class="ico">🥩</span><span class="lb">고기</span><b class="cnt" id="cnt-meat">0</b><i class="cd"></i><em class="cdt"></em></button>
         <button id="btn-item2" class="rnd sm" type="button"><span class="ico">🐟</span><span class="lb">생선</span><b class="cnt" id="cnt-fish">0</b><i class="cd"></i><em class="cdt"></em></button>
@@ -121,7 +142,7 @@
       <div class="start-cards">
         <div class="scard"><b>🥩🐟🥬 맞는 먹이 &amp; 🤝 교감</b><span>공룡을 터치(우클릭)해 상호작용! 좋아하는 먹이로 길들이고 레벨업시키세요.</span></div>
         <div class="scard"><b>🦕 타고 달리고 🌊 헤엄치고 ⛵ 항해</b><span>36종 공룡·익룡·해양생물을 길들여 탑승하고 스킬을 쓰세요.</span></div>
-        <div class="scard"><b>🌾🌴🌋🏜️❄️🌊 7개 바이옴 탐험</b><span>당근·양배추·호박·열매·아보카도·고사리를 채집해 먹이를 보충!</span></div>
+        <div class="scard"><b>🌾🌴🌋🏜️❄️🌊 7개 바이옴 대륙 탐험</b><span>1.6km×1.6km 광활한 대륙과 깊은 바다·강! 당근·양배추·호박·열매·아보카도·고사리를 채집해 먹이를 보충하고 🏃 달리기로 질주하세요.</span></div>
       </div>
       <div class="species-strip" id="start-species"></div>
       <button id="btn-start" type="button">모험 시작 ▶</button>
@@ -141,6 +162,6 @@
   <div id="flash"></div>
   <div id="fatal" class="hidden"><div><b>게임을 불러오지 못했어요</b><p id="fatal-msg"></p><button id="fatal-retry" type="button">다시 시도</button></div></div>
 </div>
-<script type="module" src="./src/main.js?v=20261216a"></script>
+<script type="module" src="./src/main.js?v=20261216b"></script>
 </body>
 </html>
