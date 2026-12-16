@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="theme-color" content="#16241a" />
+<meta name="description" content="DINO TAMER — 선사시대 공룡·익룡·해양생물을 길들이고 타고 다니는 3D 오픈 월드 모바일 게임" />
+<title>DINO TAMER · 3D 공룡 길들이기</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦖</text></svg>" />
+<link rel="stylesheet" href="./style.css?v=20261216a" />
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+    "three/": "https://cdn.jsdelivr.net/npm/three@0.169.0/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app">
+  <canvas id="scene" aria-label="3D 공룡 월드 화면"></canvas>
+  <div id="tags" aria-hidden="true"></div>
+  <div id="floaters" aria-hidden="true"></div>
+
+  <!-- ── HUD ─────────────────────────────────────────── -->
+  <div id="hud" class="hidden">
+    <div id="top-left">
+      <div id="hp-pill">
+        <span class="hp-ico">❤️</span>
+        <div class="hp-track"><i id="hp-fill"></i></div>
+        <span id="hp-text">100</span>
+      </div>
+      <div id="biome-chip"><span id="biome-ico">🌾</span><span id="biome-name">초원</span></div>
+    </div>
+
+    <div id="focus-card" class="hidden">
+      <div class="fc-head">
+        <b id="fc-name">공룡</b>
+        <span id="fc-temper" class="temper-chip">온순</span>
+        <span id="fc-diet">🥩</span>
+      </div>
+      <div class="fc-bar"><span class="fc-lbl">체력</span><div class="fc-track"><i id="fc-hp" class="hp"></i></div></div>
+      <div class="fc-bar"><span class="fc-lbl">길들이기</span><div class="fc-track"><i id="fc-tame" class="tame"></i></div><span id="fc-tame-t">0%</span></div>
+      <div id="fc-hint">먹이를 던지거나 다가가 교감하세요</div>
+    </div>
+
+    <div id="top-right">
+      <button id="btn-boat" type="button" aria-label="배 부르기/타기"><span>⛵</span></button>
+      <button id="btn-party" type="button" aria-label="파티·도감"><span>🦕</span><b id="party-count">0</b></button>
+      <button id="btn-mute" type="button" aria-label="소리 켜기/끄기">🔊</button>
+    </div>
+
+    <div id="toast" class="hidden"></div>
+    <div id="ride-chip" class="hidden"></div>
+
+    <!-- 가상 조이스틱 -->
+    <div id="joy-zone" aria-label="이동 조이스틱">
+      <div id="joy-base"><div id="joy-ring"></div><div id="joy-knob"></div></div>
+    </div>
+
+    <!-- 액션 버튼 -->
+    <div id="actions">
+      <div class="act-row row-top">
+        <button id="btn-item1" class="rnd sm" type="button"><span class="ico">🥩</span><span class="lb">고기</span><b class="cnt" id="cnt-meat">0</b><i class="cd"></i><em class="cdt"></em></button>
+        <button id="btn-item2" class="rnd sm" type="button"><span class="ico">🐟</span><span class="lb">생선</span><b class="cnt" id="cnt-fish">0</b><i class="cd"></i><em class="cdt"></em></button>
+        <button id="btn-item3" class="rnd sm" type="button"><span class="ico">🥬</span><span class="lb">채소</span><b class="cnt" id="cnt-plant">0</b><i class="cd"></i><em class="cdt"></em></button>
+      </div>
+      <div class="act-row row-mid">
+        <button id="btn-a" class="rnd md" type="button"><span class="ico">🤝</span><span class="lb">교감</span><i class="cd"></i><em class="cdt"></em></button>
+        <button id="btn-mount" class="rnd md" type="button"><span class="ico">🐴</span><span class="lb">탑승</span><i class="cd"></i><em class="cdt"></em></button>
+        <button id="btn-main" class="rnd lg" type="button"><span class="ico">⚔️</span><span class="lb">공격</span><i class="cd"></i><em class="cdt"></em></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 공룡·배 상호작용 패널 (우클릭 / 터치) ─────────── -->
+  <div id="interact" class="hidden" role="dialog" aria-label="공룡 상호작용">
+    <div class="ip-box">
+      <header class="ip-head">
+        <span id="ip-emoji" class="ip-emoji">🦖</span>
+        <div class="ip-title"><b id="ip-name">공룡</b><span id="ip-sub">Velociraptor</span></div>
+        <button id="ip-close" type="button" aria-label="닫기">✕</button>
+      </header>
+      <div class="ip-tags">
+        <span id="ip-temper" class="temper-chip gentle">온순</span>
+        <span id="ip-diet" class="ip-pill">🥩 고기</span>
+        <span id="ip-level" class="ip-pill lv">Lv.1</span>
+        <span id="ip-state" class="ip-pill">야생</span>
+      </div>
+      <div class="fc-bar"><span class="fc-lbl">체력</span><div class="fc-track"><i id="ip-hp" class="hp"></i></div><span class="ip-num" id="ip-hp-t">100/100</span></div>
+      <div class="fc-bar" id="ip-tame-row"><span class="fc-lbl">길들이기</span><div class="fc-track"><i id="ip-tame" class="tame"></i></div><span class="ip-num" id="ip-tame-t">0%</span></div>
+      <div class="fc-bar" id="ip-xp-row"><span class="fc-lbl">경험치</span><div class="fc-track"><i id="ip-xp" class="xp"></i></div><span class="ip-num" id="ip-xp-t">0/30</span></div>
+      <p id="ip-hint" class="ip-hint"></p>
+      <div class="ip-foods" id="ip-foods"></div>
+      <div class="ip-actions" id="ip-actions"></div>
+    </div>
+  </div>
+
+  <!-- ── 파티 · 도감 패널 ─────────────────────────────── -->
+  <div id="party-panel" class="hidden" role="dialog" aria-label="파티와 도감">
+    <div class="panel-box">
+      <header class="panel-head">
+        <b>🦕 내 파티 · 도감</b>
+        <button id="party-close" type="button" aria-label="닫기">✕</button>
+      </header>
+      <div id="party-body" class="panel-body"></div>
+    </div>
+  </div>
+
+  <!-- ── 시작 화면 ───────────────────────────────────── -->
+  <div id="start" class="screen">
+    <div class="start-inner">
+      <div class="title-wrap">
+        <div class="logo">DINO<span>TAMER</span></div>
+        <p class="tagline">선사시대 오픈 월드 · 36종 공룡·익룡·해양생물 길들이기</p>
+      </div>
+      <div class="start-cards">
+        <div class="scard"><b>🥩🐟🥬 맞는 먹이 &amp; 🤝 교감</b><span>공룡을 터치(우클릭)해 상호작용! 좋아하는 먹이로 길들이고 레벨업시키세요.</span></div>
+        <div class="scard"><b>🦕 타고 달리고 🌊 헤엄치고 ⛵ 항해</b><span>36종 공룡·익룡·해양생물을 길들여 탑승하고 스킬을 쓰세요.</span></div>
+        <div class="scard"><b>🌾🌴🌋🏜️❄️🌊 7개 바이옴 탐험</b><span>당근·양배추·호박·열매·아보카도·고사리를 채집해 먹이를 보충!</span></div>
+      </div>
+      <div class="species-strip" id="start-species"></div>
+      <button id="btn-start" type="button">모험 시작 ▶</button>
+      <p class="start-foot">왼쪽 조이스틱 이동 · 화면 드래그 카메라 · 오른쪽 버튼 행동 (PC: WASD / Space 공격 / E 교감 / F 탑승·스킬)</p>
+    </div>
+  </div>
+
+  <!-- ── 로딩 ────────────────────────────────────────── -->
+  <div id="loading" class="screen">
+    <div class="load-box">
+      <div class="logo">DINO<span>TAMER</span></div>
+      <div class="load-bar"><i id="load-fill"></i></div>
+      <div class="load-text" id="load-text">선사시대를 준비하는 중…</div>
+    </div>
+  </div>
+
+  <div id="flash"></div>
+  <div id="fatal" class="hidden"><div><b>게임을 불러오지 못했어요</b><p id="fatal-msg"></p><button id="fatal-retry" type="button">다시 시도</button></div></div>
+</div>
+<script type="module" src="./src/main.js?v=20261216a"></script>
+</body>
+</html>

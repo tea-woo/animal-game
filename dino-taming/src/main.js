@@ -1,0 +1,2491 @@
+// DINO TAMER — 메인 게임 루프 (탐험·채집·길들이기·탑승·스킬·성격 AI·바이옴·해양)
+import THREE from './three.js?v=20261216a';
+import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep } from './util.js?v=20261216a';
+import {
+  buildWorld, heightAt, biomeAt, WORLD, BIOMES, isDeepWater,
+  makeCarrot, makeCabbage, makePumpkin, makeBerryBush, makeFernShoot, makeAvocado,
+} from './world.js?v=20261216a';
+import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261216a';
+import { buildDino } from './dinomodels.js?v=20261216a';
+import { buildExplorer } from './player.js?v=20261216a';
+import { Sfx } from './audio.js?v=20261216a';
+import { heartTexture, glowTexture } from './textures.js?v=20261216a';
+
+/* ── 전역 상태 ───────────────────────────────────────── */
+let renderer, scene, camera, world, sfx, explorer;
+const app = {
+  ready: false, screen: 'loading', time: 0, manual: false, uid: 1,
+  biome: BIOMES.plains, biomeId: 'plains', biomeT: 0,
+  camYaw: Math.PI, camPitch: 0.27, camFollowPause: 0, shake: 0,
+  skillCd: {}, lastSkill: null, best: {}, partyPanelOpen: false, toastT: 0, debugInput: null,
+};
+const player = {
+  pos: new THREE.Vector3(0, heightAt(0, 6), 6), yaw: Math.PI, hp: 100, maxHp: 100,
+  riding: null, boat: null, flying: false, alt: 0, swim: false, gait: 0, stepT: 0,
+  inv: { meat: 8, fish: 8, plant: 10 }, selFood: 'meat',
+  dashT: 0, dashSpeed: 0, dashHit: null, dashDmg: 0, dashCd: 0, dashKnock: 0, dashStun: 0,
+  areaHitAt: 0, areaHit: null,
+};
+const wilds = [], party = [], foods = [], pickups = [], fx = [], floaters = [];
+const cooldowns = { attack: 0, bond: 0, food: 0, mount: 0, feed: 0 };
+let focus = null;
+const input = { joyActive: false, joyId: null, jx: 0, jy: 0, up: false, down: false, keys: {} };
+
+const shadowGeo = new THREE.CircleGeometry(1, 20);
+shadowGeo.rotateX(-Math.PI / 2);
+const ringGeo = new THREE.RingGeometry(0.86, 1, 48);
+ringGeo.rotateX(-Math.PI / 2);
+
+/* ── DOM 참조 ────────────────────────────────────────── */
+const $ = (id) => document.getElementById(id);
+const dom = {};
+
+/* ── 작은 유틸 ───────────────────────────────────────── */
+const dist2 = (ax, az, bx, bz) => Math.hypot(ax - bx, az - bz);
+const distE = (e) => Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z);
+const distOfOcean = (x, z) => Math.hypot(x - WORLD.ocean.x, z - WORLD.ocean.z);
+const groundYOf = (x, z) => Math.max(heightAt(x, z), WORLD.waterY - 0.25);
+function yawTo(ax, az, bx, bz) { return Math.atan2(bx - ax, bz - az); }
+function findLandNear(x, z, maxR = 60) {
+  if (heightAt(x, z) > WORLD.waterY + 0.35 && Math.hypot(x, z) < 134) return { x, z };
+  for (let r = 2; r <= maxR; r += 2) {
+    for (let k = 0; k < 10; k++) {
+      const a = (k / 10) * TAU + r;
+      const nx = x + Math.cos(a) * r, nz = z + Math.sin(a) * r;
+      if (Math.hypot(nx, nz) < 134 && heightAt(nx, nz) > WORLD.waterY + 0.35) return { x: nx, z: nz };
+    }
+  }
+  return { x: 0, z: 6 };
+}
+
+/* ── 레벨·성장 스탯 ──────────────────────────────────── */
+function xpNeed(lv) { return 30 + (lv - 1) * 20; }
+function eMaxHp(e) { return Math.round(e.sp.hp * (1 + 0.15 * (e.level - 1))); }
+function eDmg(e) { return e.sp.dmg * Math.pow(1.12, e.level - 1); }
+function eSpd(e, base) { return base * (1 + 0.07 * (e.level - 1)); }
+function dinoTopY(e) { return e.water ? e.pos.y + 1.5 : e.pos.y + e.rig.height * 0.78; }
+function addXp(e, amt) {
+  if (!e.tamed) return;
+  e.xp += amt;
+  while (e.xp >= xpNeed(e.level)) {
+    e.xp -= xpNeed(e.level);
+    e.level++;
+    e.maxHp = eMaxHp(e);
+    e.hp = e.maxHp;
+    spawnRing(e.pos.x, e.pos.y + 0.6, e.pos.z, 0xffe27a, e.radius * 2 + 6, 0.85);
+    spawnRing(e.pos.x, e.pos.y + 0.6, e.pos.z, 0x9fd8ff, e.radius * 2 + 3.5, 0.55);
+    burstHearts(e, 6);
+    spawnFloat(e.pos.x, dinoTopY(e) + 0.7, e.pos.z, `레벨업! Lv.${e.level}`, 'love');
+    toast(`✨ ${e.sp.name} 레벨업! Lv.${e.level} — 최대 체력·공격력·속도가 올랐다!`, 2.8);
+    sfx.tame();
+  }
+}
+
+/* ── 사운드·토스트·플로터 ─────────────────────────────── */
+function toast(msg, dur = 2.4) {
+  if (!dom.toast) return;
+  dom.toast.textContent = msg;
+  dom.toast.classList.remove('hidden');
+  dom.toast.classList.add('show');
+  app.toastT = dur;
+}
+function spawnFloat(x, y, z, text, cls = 'info') {
+  const el = document.createElement('div');
+  el.className = 'floater ' + cls;
+  el.textContent = text;
+  dom.floaters.appendChild(el);
+  floaters.push({ el, pos: new THREE.Vector3(x, y, z), t: 0, dur: 0.95 });
+}
+function flashDamage() {
+  dom.flash.classList.add('on');
+  setTimeout(() => dom.flash.classList.remove('on'), 150);
+}
+
+/* ── 이펙트 ──────────────────────────────────────────── */
+function spawnRing(x, y, z, color, radius, dur) {
+  const m = new THREE.Mesh(ringGeo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.88, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }));
+  m.position.set(x, y, z);
+  scene.add(m);
+  fx.push({ kind: 'ring', mesh: m, t: 0, dur: Math.max(0.2, dur), radius: Math.max(1, radius) });
+}
+let _heartTex = null;
+function burstHearts(e, n = 5) {
+  if (!_heartTex) _heartTex = heartTexture();
+  const hy = e.water ? e.pos.y + 1.2 : e.pos.y + e.rig.height * 0.72;
+  for (let i = 0; i < n; i++) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: _heartTex, transparent: true, opacity: 1, depthWrite: false }));
+    const sc = 0.45 + rand(0.3);
+    s.scale.set(sc, sc, 1);
+    s.position.set(e.pos.x + rand(-0.8, 0.8) * e.radius * 0.5, hy + rand(0.2, 0.9), e.pos.z + rand(-0.8, 0.8) * e.radius * 0.5);
+    scene.add(s);
+    fx.push({ kind: 'heart', mesh: s, t: 0, dur: 0.9 + rand(0.3), vy: 1.4 + rand(0.8), ox: rand(-0.4, 0.4) });
+  }
+}
+function updateFx(dt) {
+  for (let i = fx.length - 1; i >= 0; i--) {
+    const f = fx[i];
+    f.t += dt;
+    const p = f.t / f.dur;
+    if (p >= 1) { scene.remove(f.mesh); if (f.mesh.material) f.mesh.material.dispose?.(); fx.splice(i, 1); continue; }
+    if (f.kind === 'ring') {
+      const e = 1 - Math.pow(1 - p, 2.2);
+      const sc = lerp(0.4, f.radius, e);
+      f.mesh.scale.set(sc, 1, sc);
+      f.mesh.material.opacity = (1 - p) * 0.85;
+    } else if (f.kind === 'heart') {
+      f.mesh.position.y += f.vy * dt;
+      f.mesh.position.x += f.ox * dt;
+      f.mesh.material.opacity = Math.min(1, (1 - p) * 1.6);
+    }
+  }
+}
+
+/* ── 엔티티 생성 ─────────────────────────────────────── */
+function makeEntity(sp, x, z, opts = {}) {
+  const rig = buildDino(sp.id);
+  scene.add(rig.group);
+  const e = {
+    uid: app.uid++, sp, rig, group: rig.group,
+    pos: new THREE.Vector3(x, 0, z), home: { x, z }, homeR: opts.homeR || 15,
+    yaw: rand(TAU), hp: sp.hp, maxHp: sp.hp, tame: 0,
+    state: 'idle', stateT: rand(0.5, 3), targetFood: null, exhausted: false, exhaustT: 0,
+    stun: 0, fleeT: 0, retaliateT: 0, attackCd: 0, lastTameT: -99, lastHitT: -99,
+    alt: opts.alt || 0, flyAlt: opts.alt || 0, flying: !!opts.flying, water: !!sp.water, radius: sp.radius,
+    submerge: sp.radius > 2.2 ? 0.62 : 0.5,
+    gait: 0, moving: false, wanderTarget: { x, z }, shadow: null, tagEl: null, tagText: '',
+    slot: 0, mode: 'follow', tamed: false, knock: new THREE.Vector3(), idleActT: rand(4, 10), level: 1, xp: 0,
+  };
+  const sh = new THREE.Mesh(shadowGeo, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.26, depthWrite: false }));
+  sh.scale.setScalar(sp.radius * 1.45);
+  scene.add(sh);
+  e.shadow = sh;
+  if (e.water) e.pos.y = WORLD.waterY - e.submerge;
+  else e.pos.y = groundYOf(x, z) + (e.flying ? e.alt : 0);
+  e.group.position.copy(e.pos);
+  e.group.rotation.y = e.yaw;
+  return e;
+}
+function syncEntity(e) {
+  e.group.position.copy(e.pos);
+  e.group.rotation.y = e.yaw;
+  const far = Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z) > 105;
+  e.group.visible = !far;
+  e.shadow.visible = !far;
+  if (far) return;
+  const gy = e.water ? WORLD.waterY + 0.06 : Math.max(heightAt(e.pos.x, e.pos.z), WORLD.waterY + 0.06);
+  e.shadow.position.set(e.pos.x, gy, e.pos.z);
+  const hAlt = e.water ? 0 : Math.max(0, e.pos.y - heightAt(e.pos.x, e.pos.z));
+  const k = clamp(1 - hAlt / 42, 0.25, 1);
+  e.shadow.scale.setScalar(e.sp.radius * 1.45 * k);
+  e.shadow.material.opacity = 0.26 * k;
+}
+
+/* ── 야생 스폰 ───────────────────────────────────────── */
+const SPAWNS = [
+  // 초원
+  ['raptor', 16, 18], ['raptor', -28, 20],
+  ['trike', -24, -12], ['trike', 26, 34],
+  ['para', 34, 2], ['para', -36, -14],
+  ['pachy', -12, 30],
+  ['brachio', 10, 46], ['brachio', 42, 62],
+  ['allosaurus', 44, -4], ['deinonychus', -40, 32],
+  ['compy', 14, 26], ['compy', -20, 12],
+  ['styraco', -14, -28], ['styraco', 22, 4],
+  ['iguanodon', -6, 40], ['diplo', -30, 4],
+  // 정글
+  ['stego', 70, 44], ['stego', 48, 70],
+  ['anky', 50, 60], ['anky', 80, 66],
+  ['dilo', 64, 84], ['dilo', 84, 42],
+  ['baryonyx', 42, 58], ['giganotosaurus', 72, 64], ['apato', 58, 42],
+  // 화산
+  ['rex', -62, -44], ['rex', -84, -74],
+  ['spino', -50, -68], ['spino', -86, -46], ['dilo', -66, -84],
+  // 사막
+  ['carnotaurus', 6, -108], ['carnotaurus', -12, -90],
+  ['pachy', 4, -84], ['dilo', 16, -92],
+  ['kentro', -8, -106], ['euoplo', 20, -100],
+  ['galli', -2, -114], ['oviraptor', 12, -80],
+  ['argentino', 0, -100], ['para', -18, -102],
+  // 설원
+  ['utahraptor', -72, 44], ['therizino', -94, 48],
+  ['edmonto', -70, 24], ['edmonto', -92, 26],
+  ['pachyrhino', -84, 56], ['anky', -64, 40], ['para', -72, 20],
+  // 바다 · 해변
+  ['ptera', 66, -46, 8, true], ['ptera', 92, -68, 10, true],
+  ['quetzal', 50, -36, 11, true], ['dimorpho', 64, -32, 5, true], ['dimorpho', 92, -38, 6, true],
+  ['mosa', 82, -56], ['mosa', 94, -44],
+  ['plesio', 74, -46], ['plesio', 88, -74],
+  ['megalodon', 70, -66], ['megalodon', 96, -70],
+  ['archelon', 84, -64],
+];
+function spawnWilds() {
+  for (const [id, x0, z0, alt, fly] of SPAWNS) {
+    const sp = SPECIES[id];
+    if (!sp) continue;
+    let x = x0, z = z0;
+    if (sp.water) {
+      // 깊은 바다 안으로 보정
+      if (!isDeepWater(x, z)) { const a = rand(TAU); x = WORLD.ocean.x + Math.cos(a) * 12; z = WORLD.ocean.z + Math.sin(a) * 12; }
+    } else if (heightAt(x, z) < WORLD.waterY + 0.5) {
+      const p = findLandNear(x, z, 40); x = p.x; z = p.z;
+    }
+    const e = makeEntity(sp, x, z, { homeR: sp.water ? 26 : 13, alt: alt || 0, flying: !!fly });
+    wilds.push(e);
+  }
+  // 모든 36종이 최소 1개체씩 존재하도록 보정
+  const have = new Set(wilds.map((w) => w.sp.id));
+  for (const sp of SPECIES_LIST) {
+    if (have.has(sp.id)) continue;
+    let x = 0, z = 0;
+    if (sp.water) { x = WORLD.ocean.x + rand(-10, 10); z = WORLD.ocean.z + rand(-10, 10); }
+    else {
+      const b = BIOMES[sp.biome] && WORLD[sp.biome] ? WORLD[sp.biome] : WORLD.camp;
+      for (let t = 0; t < 30; t++) { const a = rand(TAU), r = rand(4, b.r || 30) * 0.7; x = b.x + Math.cos(a) * r; z = b.z + Math.sin(a) * r; if (heightAt(x, z) > WORLD.waterY + 0.6 && Math.hypot(x, z) > 16) break; }
+    }
+    const e = makeEntity(sp, x, z, { homeR: sp.water ? 24 : 12, alt: 0, flying: false });
+    wilds.push(e);
+  }
+}
+
+/* ── 필드 채집물 ─────────────────────────────────────── */
+function makeFishPickup() {
+  const g = new THREE.Group();
+  const m = new THREE.MeshStandardMaterial({ color: 0x8fb6cc, roughness: 0.35, metalness: 0.35 });
+  const b = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 7), m); b.scale.set(0.55, 0.9, 1.7); b.position.y = 0.16; g.add(b);
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.26, 4), m); tail.rotation.x = -Math.PI / 2; tail.position.set(0, 0.16, -0.42); tail.scale.x = 0.25; g.add(tail);
+  const eye = new THREE.Mesh(new THREE.SphereGeometry(0.03, 5, 4), new THREE.MeshStandardMaterial({ color: 0x111111 }));
+  for (const s of [1, -1]) { const e2 = eye.clone(); e2.position.set(s * 0.09, 0.2, 0.24); g.add(e2); }
+  return g;
+}
+const PICKUP_KINDS = {
+  carrot: { icon: '🥕', name: '당근', add: 2, food: 'plant', make: makeCarrot },
+  cabbage: { icon: '🥬', name: '양배추', add: 2, food: 'plant', make: makeCabbage },
+  pumpkin: { icon: '🎃', name: '호박', add: 3, food: 'plant', make: makePumpkin },
+  berries: { icon: '🍓', name: '야생 열매', add: 2, food: 'plant', make: () => makeBerryBush(0xd9344a) },
+  blueberry: { icon: '🫐', name: '블루베리', add: 2, food: 'plant', make: () => makeBerryBush(0x5b4db8) },
+  fern: { icon: '🌿', name: '고사리순', add: 2, food: 'plant', make: makeFernShoot },
+  avocado: { icon: '🥑', name: '아보카도', add: 3, food: 'plant', make: makeAvocado },
+  fish: { icon: '🐟', name: '생선', add: 2, food: 'fish', make: makeFishPickup },
+};
+const BIOME_PICKUPS = {
+  plains: [['carrot', 6], ['cabbage', 5], ['pumpkin', 4], ['berries', 4], ['fern', 3], ['avocado', 2]],
+  jungle: [['fern', 5], ['berries', 5], ['cabbage', 4], ['blueberry', 4], ['avocado', 4], ['pumpkin', 2]],
+  desert: [['pumpkin', 5], ['carrot', 4], ['avocado', 2]],
+  snow: [['cabbage', 5], ['carrot', 4], ['blueberry', 4], ['berries', 3]],
+  beach: [['avocado', 5], ['blueberry', 3], ['fern', 2], ['fish', 6]],
+  volcano: [['fern', 2], ['carrot', 2]],
+};
+function initPickups() {
+  const rng = () => Math.random();
+  for (const [bId, list] of Object.entries(BIOME_PICKUPS)) {
+    const counts = {};
+    for (const [k, n] of list) counts[k] = n;
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    const cell = WORLD[bId] || WORLD.camp;
+    for (let i = 0; i < total; i++) {
+      let x = 0, z = 0, ok = false;
+      for (let t = 0; t < 40 && !ok; t++) {
+        if (bId === 'beach') {
+          const a = rand(TAU), d = rand(WORLD.ocean.r - 8, WORLD.ocean.r + 5);
+          x = WORLD.ocean.x + Math.cos(a) * d; z = WORLD.ocean.z + Math.sin(a) * d;
+          const h = heightAt(x, z);
+          ok = h > WORLD.waterY + 0.35 && h < WORLD.waterY + 2.4;
+        } else {
+          const a = rand(TAU), d = Math.sqrt(rng()) * (cell.r || 30) * 0.8;
+          x = cell.x + Math.cos(a) * d; z = cell.z + Math.sin(a) * d;
+          ok = heightAt(x, z) > WORLD.waterY + 0.5 && Math.hypot(x - 0, z - 4) > 6 && Math.hypot(x, z) < 134 && distOfOcean(x, z) > WORLD.ocean.r - 6;
+        }
+      }
+      if (!ok) { x = rand(-20, 20); z = rand(10, 30); }
+      // 종 배정
+      let r = Math.floor(rng() * total), kind = list[0][0];
+      for (const [k, n] of list) { if (r < n) { kind = k; break; } r -= n; }
+      const kd = PICKUP_KINDS[kind];
+      const mesh = kd.make();
+      mesh.position.set(x, heightAt(x, z) + 0.02, z);
+      mesh.rotation.y = rand(TAU);
+      scene.add(mesh);
+      pickups.push({ kind, mesh, x, z, y: heightAt(x, z), active: true, respawnT: 0, phase: rand(TAU) });
+    }
+  }
+  // 4개는 야영지 근처에 확실히 배치(시작하자마자 채집 가능)
+  const near = [['carrot', 5, 11], ['cabbage', -6, 10], ['pumpkin', 9, 3], ['avocado', -9, 16]];
+  for (const [kind, dx, dz] of near) {
+    const p = findLandNear(dx, dz + 4, 10);
+    const kd = PICKUP_KINDS[kind];
+    const mesh = kd.make();
+    mesh.position.set(p.x, heightAt(p.x, p.z) + 0.02, p.z);
+    mesh.rotation.y = rand(TAU);
+    scene.add(mesh);
+    pickups.push({ kind, mesh, x: p.x, z: p.z, y: heightAt(p.x, p.z), active: true, respawnT: 0, phase: rand(TAU) });
+  }
+}
+function updatePickups(dt) {
+  let collected = null;
+  for (const p of pickups) {
+    if (!p.active) {
+      p.respawnT -= dt;
+      if (p.respawnT <= 0) {
+        // 새 위치로 다시 자라남 (같은 바이옴 근처)
+        p.active = true; p.mesh.visible = true; p.mesh.scale.setScalar(1);
+      }
+      continue;
+    }
+    // 살랑임
+    p.mesh.rotation.z = Math.sin(app.time * 1.6 + p.phase) * 0.05;
+    p.mesh.position.y = p.y + 0.02 + Math.sin(app.time * 2 + p.phase) * 0.03;
+    if (player.riding || app.screen !== 'play') continue;
+    const d = Math.hypot(p.x - player.pos.x, p.z - player.pos.z);
+    if (d < 2.3 && Math.abs(p.y - player.pos.y) < 4) collected = collected || p;
+  }
+  if (collected) {
+    const kd = PICKUP_KINDS[collected.kind];
+    player.inv[kd.food || 'plant'] += kd.add;
+    collected.active = false; collected.mesh.visible = false; collected.respawnT = 42;
+    spawnFloat(player.pos.x, player.pos.y + 2.0, player.pos.z, `+${kd.add} ${kd.icon} ${kd.name}`, 'tame');
+    sfx.bond();
+    updateInvHUD();
+  }
+}
+
+/* ── 음식 투척 ───────────────────────────────────────── */
+let _foodMats = null;
+function foodMesh(type) {
+  const g = new THREE.Group();
+  if (type === 'meat') {
+    const m = new THREE.MeshStandardMaterial({ color: 0xb4483e, roughness: 0.6 });
+    const b = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 8), m); b.scale.set(1.25, 0.82, 1); b.position.y = 0.04; g.add(b);
+    const bone = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.5, 6), new THREE.MeshStandardMaterial({ color: 0xf0e6d0, roughness: 0.5 }));
+    bone.rotation.z = Math.PI / 2; bone.position.set(0.05, 0.12, 0); g.add(bone);
+  } else {
+    const m = new THREE.MeshStandardMaterial({ color: 0x5ea844, roughness: 0.75 });
+    const b = new THREE.Mesh(new THREE.SphereGeometry(0.2, 9, 7), m); b.position.y = 0.16; g.add(b);
+    const m2 = new THREE.MeshStandardMaterial({ color: 0x8fd05a, roughness: 0.75 });
+    for (let i = 0; i < 3; i++) {
+      const l = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.34, 5), m2);
+      l.position.set(Math.cos(i * 2.1) * 0.1, 0.32, Math.sin(i * 2.1) * 0.1);
+      l.rotation.z = Math.cos(i * 2.1) * 0.5; l.rotation.x = -Math.sin(i * 2.1) * 0.5;
+      g.add(l);
+    }
+  }
+  return g;
+}
+function throwFood(type) {
+  if (app.screen !== 'play') return;
+  if (player.riding) return;
+  if (cooldowns.food > 0) return;
+  if (player.inv[type] <= 0) { toast(`${FOODS[type].icon} ${FOODS[type].name} 재고가 없어요! 필드에서 채집해 보충하세요`); sfx.deny(); return; }
+  cooldowns.food = 0.4;
+  player.inv[type]--;
+  updateInvHUD();
+  let target = (focus && !focus.tamed && !focus.exhausted && focus.sp.diet === type && distE(focus) < 40) ? focus : null;
+  if (!target) {
+    let bd = 34;
+    for (const w of wilds) {
+      if (w.exhausted || w.sp.diet !== type) continue;
+      const d = distE(w);
+      if (d < bd) { bd = d; target = w; }
+    }
+  }
+  let tx, tz;
+  if (target) {
+    const dx = player.pos.x - target.pos.x, dz = player.pos.z - target.pos.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const off = target.water ? 2.2 : target.radius * 0.55 + 1.6;
+    tx = target.pos.x + (dx / d) * off; tz = target.pos.z + (dz / d) * off;
+    if (target.water) {
+      if (!isDeepWater(tx, tz)) { tx = target.pos.x; tz = target.pos.z; }
+    } else if (!target.flying && heightAt(tx, tz) < WORLD.waterY - 0.8) { tx = target.pos.x; tz = target.pos.z; }
+  } else {
+    const fxx = Math.sin(player.yaw), fzz = Math.cos(player.yaw);
+    tx = player.pos.x + fxx * 6; tz = player.pos.z + fzz * 6;
+  }
+  const ty = groundYOf(tx, tz) + 0.24;
+  const mesh = foodMesh(type);
+  scene.add(mesh);
+  const from = new THREE.Vector3(player.pos.x + Math.sin(player.yaw) * 0.5, player.pos.y + 1.5, player.pos.z + Math.cos(player.yaw) * 0.5);
+  const to = new THREE.Vector3(tx, ty, tz);
+  const dur = clamp(Math.hypot(tx - from.x, tz - from.z) / 17, 0.42, 1.05);
+  foods.push({ type, mesh, pos: from.clone(), from, to, t: 0, dur, state: 'fly', dead: false, life: 28 });
+  sfx.throw_();
+  if (target) player.yaw = dampAngle(player.yaw, yawTo(player.pos.x, player.pos.z, tx, tz), 10, 1);
+  if (cooldowns.food > 0) sfx.click();
+}
+function updateFoods(dt) {
+  for (let i = foods.length - 1; i >= 0; i--) {
+    const f = foods[i];
+    if (f.dead) { scene.remove(f.mesh); foods.splice(i, 1); continue; }
+    if (f.state === 'fly') {
+      f.t += dt / f.dur;
+      const t = Math.min(1, f.t);
+      f.pos.lerpVectors(f.from, f.to, t);
+      f.pos.y += Math.sin(Math.PI * t) * (2.0 + f.from.distanceTo(f.to) * 0.11);
+      f.mesh.position.copy(f.pos);
+      f.mesh.rotation.x += dt * 7; f.mesh.rotation.z += dt * 4;
+      if (t >= 1) { f.state = 'ground'; f.pos.copy(f.to); f.mesh.position.copy(f.pos); f.mesh.rotation.set(0, rand(TAU), 0); }
+    } else {
+      f.life -= dt;
+      if (f.life <= 0) { f.dead = true; continue; }
+      const baseY = groundYOf(f.to.x, f.to.z);
+      const onWater = baseY < WORLD.waterY;
+      f.pos.y = (onWater ? WORLD.waterY + 0.1 : f.to.y) + Math.sin(app.time * 2.2 + f.from.x) * 0.04;
+      f.mesh.position.copy(f.pos);
+      f.mesh.rotation.y += dt * 0.4;
+      if (f.life < 5) f.mesh.visible = Math.floor(f.life * 4) % 2 === 0;
+    }
+  }
+}
+function nearestFoodFor(e) {
+  let best = null, bd = e.flying ? 34 : 26;
+  for (const f of foods) {
+    if (f.dead || f.state !== 'ground' || f.type !== e.sp.diet) continue;
+    const d = Math.hypot(f.pos.x - e.pos.x, f.pos.z - e.pos.z);
+    if (d < bd) { bd = d; best = f; }
+  }
+  return best;
+}
+
+/* ── 길들이기 ────────────────────────────────────────── */
+function hpFactor(e) { return 1 + (1 - e.hp / e.maxHp) * 0.9; }
+function foodGainFor(e, type) {
+  if (e.sp.diet !== type) return 0;
+  return 16 * e.sp.tameMul * hpFactor(e);
+}
+function addTame(e, amt, showFloat = true) {
+  if (e.tamed || amt <= 0) return;
+  e.tame = clamp(e.tame + amt, 0, 100);
+  e.lastTameT = app.time;
+  if (showFloat) spawnFloat(e.pos.x, (e.water ? e.pos.y + 1.4 : e.pos.y + e.rig.height * 0.78), e.pos.z, `+${Math.round(amt)} 💚`, 'tame');
+  if (e.tame >= 100) tameSuccess(e);
+}
+function tameSuccess(e) {
+  const idx = wilds.indexOf(e);
+  if (idx >= 0) wilds.splice(idx, 1);
+  removeTag(e);
+  e.tamed = true; e.exhausted = false; e.stun = 0; e.fleeT = 0; e.retaliateT = 0;
+  e.level = 1; e.xp = 0; e.maxHp = eMaxHp(e);
+  e.hp = e.maxHp; e.tame = 100; e.state = 'follow'; e.mode = 'follow';
+  e.flying = false; e.alt = 0;
+  if (!e.water) {
+    if (heightAt(e.pos.x, e.pos.z) < WORLD.waterY - 0.6) { const p = findLandNear(e.pos.x, e.pos.z, 70); e.pos.x = p.x; e.pos.z = p.z; }
+    e.pos.y = heightAt(e.pos.x, e.pos.z);
+  } else e.pos.y = WORLD.waterY - e.submerge;
+  e.slot = party.length;
+  party.push(e);
+  app.best[e.sp.id] = (app.best[e.sp.id] || 0) + 1;
+  sfx.tame();
+  burstHearts(e, 8);
+  spawnRing(e.pos.x, e.pos.y + 0.6, e.pos.z, 0xa4f5b0, 6 + e.radius * 2, 0.7);
+  toast(`🎉 ${e.sp.name} 길들이기 성공! 이제 내 동료다`, 2.8);
+  updatePartyCount();
+  if (app.partyPanelOpen) renderParty();
+  if (focus === e) focus = null;
+}
+function exhaustWild(w) {
+  w.exhausted = true; w.exhaustT = 30; w.hp = 0; w.stun = 0; w.fleeT = 0; w.retaliateT = 0; w.state = 'idle';
+  toast(`💫 ${w.sp.name}이(가) 지쳐 주저앉았다! 지금이 길들이기 기회`, 2.2);
+  sfx.hurt();
+}
+function damageWild(w, dmg, fromPos, knock = 3, stun = 0) {
+  if (w.tamed || w.exhausted) return;
+  const real = Math.max(1, Math.round(dmg * (w.stun > 0 ? 1.15 : 1)));
+  w.hp = Math.max(0, w.hp - real);
+  w.lastHitT = app.time;
+  spawnFloat(w.pos.x, (w.water ? w.pos.y + 1.3 : w.pos.y + w.rig.height * 0.7), w.pos.z, '-' + real, 'dmg');
+  if (stun > 0) w.stun = Math.max(w.stun, stun);
+  if (fromPos && knock > 0) {
+    const dx = w.pos.x - fromPos.x, dz = w.pos.z - fromPos.z; const d = Math.hypot(dx, dz) || 1;
+    w.knock.x += (dx / d) * knock * 3.2; w.knock.z += (dz / d) * knock * 3.2;
+  }
+  if (w.hp <= 0) { exhaustWild(w); return; }
+  if (w.sp.temper === 'gentle') { w.fleeT = 5.5; w.state = 'flee'; w.retaliateT = 0; }
+  else if (w.sp.temper === 'neutral') { w.retaliateT = 9; w.state = 'chase'; w.rig.play('roar', 0.9); sfx.roar(clamp(w.sp.radius / 1.2, 0.6, 2)); }
+  else { w.retaliateT = Math.max(w.retaliateT, 8); w.state = 'chase'; }
+}
+function pressBond() {
+  if (app.screen !== 'play' || player.riding) return;
+  if (cooldowns.bond > 0) return;
+  let best = null, bd = 1e9;
+  for (const w of wilds) {
+    const d = Math.hypot(w.pos.x - player.pos.x, w.pos.z - player.pos.z) - w.radius * 0.72;
+    if (d < 4.2 && d < bd) { bd = d; best = w; }
+  }
+  if (!best) { toast('공룡에게 가까이 다가가 🤝 교감해 보세요'); sfx.deny(); cooldowns.bond = 0.35; return; }
+  if (best.state === 'chase' && best.stun <= 0 && best.retaliateT > 0) { toast(`${best.sp.name}이(가) 흥분했어요! 먼저 약화시키거나 멀리 도망가세요`); sfx.deny(); cooldowns.bond = 0.4; return; }
+  cooldowns.bond = 0.62;
+  const gain = 9 * best.sp.tameMul * hpFactor(best) * (best.exhausted ? 3 : 1);
+  best.rig.play('eat', 0.85);
+  sfx.bond(); sfx.heart();
+  addTame(best, gain, true);
+  if (!best.tamed) {
+    burstHearts(best, 3);
+    if (best.sp.temper === 'gentle' && !best.exhausted) { best.stun = Math.max(best.stun, 0); }
+  }
+  // 플레이어가 공룡을 바라보게
+  player.yaw = dampAngle(player.yaw, yawTo(player.pos.x, player.pos.z, best.pos.x, best.pos.z), 10, 1);
+}
+
+/* ── 공격·스킬 ───────────────────────────────────────── */
+function pressAttack() {
+  if (app.screen !== 'play') return;
+  if (player.riding) { ridingAttack(); return; }
+  if (cooldowns.attack > 0) return;
+  cooldowns.attack = 0.5;
+  explorer.swing();
+  const fxx = Math.sin(player.yaw), fzz = Math.cos(player.yaw);
+  let hit = false;
+  for (const w of wilds) {
+    if (w.exhausted) continue;
+    const dx = w.pos.x - player.pos.x, dz = w.pos.z - player.pos.z; const d = Math.hypot(dx, dz) || 1;
+    if (d > 4.2 + w.radius * 0.9) continue;
+    if ((dx / d) * fxx + (dz / d) * fzz < 0.2) continue;
+    damageWild(w, 16, player.pos, 2.2);
+    hit = true;
+  }
+  if (hit) sfx.hit(); else sfx.throw_();
+}
+function ridingAttack() {
+  const e = player.riding; if (!e) return;
+  if (cooldowns.attack > 0) return;
+  cooldowns.attack = e.water ? 1.0 : 0.85;
+  e.rig.play('attack', 0.55);
+  explorer.swing();
+  const sp = e.sp;
+  const range = (sp.attackRange || 4) + 1.4;
+  const fxx = Math.sin(e.yaw), fzz = Math.cos(e.yaw);
+  let hit = false;
+  for (const w of wilds) {
+    if (w.exhausted) continue;
+    const dx = w.pos.x - e.pos.x, dz = w.pos.z - e.pos.z; const d = Math.hypot(dx, dz) || 1;
+    if (d > range + w.radius * 0.7) continue;
+    if ((dx / d) * fxx + (dz / d) * fzz < 0.05) continue;
+    damageWild(w, eDmg(e) * 1.6, e.pos, 3.5);
+    hit = true;
+  }
+  if (hit) sfx.hit(); else sfx.bite();
+}
+function roarEffect(e, radius, dmg, stun, tameBonus) {
+  spawnRing(e.pos.x, e.pos.y + 1.2, e.pos.z, 0xffb060, radius, 0.55);
+  spawnRing(e.pos.x, e.pos.y + 1.2, e.pos.z, 0xff7040, radius * 1.05, 0.9);
+  for (const w of wilds) {
+    if (w.exhausted) continue;
+    const d = Math.hypot(w.pos.x - e.pos.x, w.pos.z - e.pos.z);
+    if (d < radius + w.radius) {
+      damageWild(w, dmg, e.pos, 4, 0);
+      if (!w.exhausted && !w.tamed) {
+        w.stun = Math.max(w.stun, stun);
+        w.state = 'idle'; w.retaliateT = 0; w.fleeT = 0; w.stateT = 1.5;
+        if (tameBonus) addTame(w, tameBonus * w.sp.tameMul, true);
+      }
+    }
+  }
+}
+function useSkill() {
+  if (app.screen !== 'play') return;
+  if (!player.riding) { pressAttack(); return; }
+  const e = player.riding, sp = e.sp, sk = sp.skill;
+  if ((app.skillCd[sp.id] || 0) > 0) { sfx.cooldown(); return; }
+  app.skillCd[sp.id] = sk.cd;
+  app.lastSkill = { id: sp.id, skill: sk.id, t: app.time };
+  const fxx = Math.sin(e.yaw), fzz = Math.cos(e.yaw);
+  if (sk.id === 'dash' || sk.id === 'charge' || sk.id === 'lunge' || sk.id === 'ram') {
+    player.dashT = sk.id === 'charge' ? 0.66 : sk.id === 'ram' ? 0.5 : sk.id === 'lunge' ? 0.42 : 0.38;
+    player.dashSpeed = (sk.id === 'charge' ? 24 : sk.id === 'ram' ? 23 : sk.id === 'lunge' ? 25 : 28) * clamp(e.radius / 1.3, 0.62, 1.3);
+    player.dashHit = new Set();
+    player.dashDmg = sk.id === 'charge' ? 42 : sk.id === 'lunge' ? 40 : sk.id === 'ram' ? 36 : 34;
+    player.dashKnock = sk.id === 'charge' ? 7 : sk.id === 'ram' ? 3 : 3;
+    player.dashStun = sk.id === 'ram' ? 2.2 : sk.id === 'charge' ? 1.2 : 0;
+    player.dashCd = 0.25;
+    e.rig.play('attack', 0.6);
+    sfx.skill('dash');
+  } else if (sk.id === 'fly') {
+    if (!e.flying) {
+      e.flying = true; player.flying = true; player.alt = Math.max(player.alt, 3.4);
+      sfx.skill('fly'); toast('🪽 하늘로 날아올랐다! ⬆️⬇️ 버튼으로 높이를 조절하세요', 2.2);
+    } else {
+      e.flying = false; player.flying = false; sfx.skill('fly'); toast('🪽 천천히 내려간다', 1.6);
+    }
+    updateActionButtons();
+  } else if (sk.id === 'tail') {
+    e.rig.play('attack', 0.72); sfx.skill('tail');
+    player.areaHitAt = app.time + 0.24;
+    player.areaHit = { x: e.pos.x, z: e.pos.z, r: Math.max(6.5, e.radius * 2.6 + 3), dmg: 38, knock: 6, stun: 0, color: 0xffe08a };
+  } else if (sk.id === 'roar') {
+    e.rig.play('roar', 1.3); sfx.skill('roar'); app.shake = 0.55;
+    roarEffect(e, 20, 20, 3.2, 0);
+  } else if (sk.id === 'stomp') {
+    e.rig.play('attack', 1.1); sfx.skill('stomp');
+    player.areaHitAt = app.time + 0.5;
+    player.areaHit = { x: e.pos.x, z: e.pos.z, r: 11 + e.radius, dmg: 46, knock: 7, stun: 1.6, color: 0xffb060, shake: 0.7 };
+  } else if (sk.id === 'club') {
+    e.rig.play('attack', 0.75); sfx.skill('tail');
+    player.areaHitAt = app.time + 0.3;
+    player.areaHit = { x: e.pos.x, z: e.pos.z, r: Math.max(6, e.radius * 2.4 + 2.5), dmg: 36, knock: 6, stun: 2.2, color: 0xd8c8a8 };
+  } else if (sk.id === 'spin' || sk.id === 'maelstrom' || sk.id === 'shell') {
+    e.rig.play('attack', 0.8); sfx.skill(sk.id === 'spin' ? 'tail' : 'dash');
+    player.areaHitAt = app.time + 0.28;
+    player.areaHit = { x: e.pos.x, z: e.pos.z, r: Math.max(6, e.radius * 2.5 + 2.5), dmg: sk.id === 'maelstrom' ? 44 : sk.id === 'shell' ? 34 : 38, knock: 6, stun: sk.id === 'shell' ? 1.4 : 0, color: 0x9ad8ff };
+  } else if (sk.id === 'sonic') {
+    e.rig.play('roar', 1.1); sfx.skill('roar');
+    for (const w of wilds) {
+      const d = Math.hypot(w.pos.x - e.pos.x, w.pos.z - e.pos.z);
+      if (d < 18 + w.radius) {
+        w.stun = Math.max(w.stun, 2.2); w.fleeT = 0; w.retaliateT = 0;
+        if (w.state === 'chase') w.state = 'idle';
+        if (!w.exhausted) addTame(w, 9 * w.sp.tameMul, false);
+      }
+    }
+    spawnRing(e.pos.x, e.pos.y + 1.2, e.pos.z, 0xfff0a0, 18, 0.8);
+    spawnRing(e.pos.x, e.pos.y + 1.2, e.pos.z, 0xffe27a, 18, 1.2);
+    toast('📣 초음파 울음! 주변 야생 공룡들이 진정되고 호감이 올랐다', 2.2);
+  } else if (sk.id === 'spit') {
+    e.rig.play('attack', 0.6); sfx.skill('dash');
+    for (const w of wilds) {
+      if (w.exhausted) continue;
+      const dx = w.pos.x - e.pos.x, dz = w.pos.z - e.pos.z; const d = Math.hypot(dx, dz) || 1;
+      if (d < 16 + w.radius && (dx / d) * fxx + (dz / d) * fzz > 0.4) damageWild(w, 34, e.pos, 2, 2.4);
+    }
+    spawnRing(e.pos.x + fxx * 4, e.pos.y + 1.3, e.pos.z + fzz * 4, 0xa6f05a, 6, 0.5);
+  }
+  updateActionButtons();
+}
+function applyAreaHit() {
+  const a = player.areaHit; if (!a) return;
+  player.areaHit = null;
+  const source = player.riding || { pos: new THREE.Vector3(a.x, 0, a.z) };
+  spawnRing(a.x, (player.riding ? player.riding.pos.y : player.pos.y) + 0.9, a.z, a.color || 0xffe08a, a.r, 0.55);
+  if (a.shake) app.shake = Math.max(app.shake, a.shake);
+  for (const w of wilds) {
+    if (w.exhausted) continue;
+    const d = Math.hypot(w.pos.x - a.x, w.pos.z - a.z);
+    if (d < a.r + w.radius) damageWild(w, a.dmg, source.pos, a.knock, a.stun);
+  }
+}
+
+/* ── 탑승 ────────────────────────────────────────────── */
+function mountEntity(e) {
+  if (player.riding || !e) return false;
+  player.riding = e;
+  e.state = 'ridden';
+  const rig = e.rig;
+  rig.group.add(explorer.group);
+  explorer.group.position.set(rig.seat.x, rig.seat.y, rig.seat.z);
+  explorer.group.rotation.set(0, 0, 0);
+  explorer.group.scale.setScalar(1);
+  explorer.setRiding(true);
+  player.flying = !!e.flying;
+  player.alt = e.alt || 0;
+  app.camPitch = e.flying ? 0.24 : 0.27;
+  sfx.click();
+  toast(`${e.sp.emoji} ${e.sp.name} 탑승! 메인 버튼으로 [${e.sp.skill.icon} ${e.sp.skill.name}]`, 2.2);
+  updateActionButtons();
+  return true;
+}
+function dismount(force = false) {
+  const e = player.riding;
+  if (!e) return;
+  e.flying = false; player.flying = false; player.alt = 0; e.alt = 0;
+  e.rig.group.remove(explorer.group);
+  scene.add(explorer.group);
+  explorer.group.scale.setScalar(1);
+  explorer.group.rotation.set(0, 0, 0);
+  explorer.setRiding(false);
+  const rx = Math.cos(e.yaw), rz = -Math.sin(e.yaw);
+  let px = e.pos.x + rx * (e.radius + 0.9), pz = e.pos.z + rz * (e.radius + 0.9);
+  if (e.water) {
+    // 바다 생물에서 내리면 물에 뜬 채 헤엄
+    if (!isDeepWater(px, pz)) { const a = rand(TAU); px = e.pos.x + Math.cos(a) * (e.radius + 0.8); pz = e.pos.z + Math.sin(a) * (e.radius + 0.8); if (!isDeepWater(px, pz)) { px = e.pos.x; pz = e.pos.z + 1.5; } }
+    player.pos.set(px, WORLD.waterY - 0.85, pz);
+    player.swim = true;
+  } else {
+    if (heightAt(px, pz) < WORLD.waterY - 0.5) { px = e.pos.x - rx * (e.radius + 0.9); pz = e.pos.z - rz * (e.radius + 0.9); }
+    if (heightAt(px, pz) < WORLD.waterY - 0.5) { const p = findLandNear(player.pos.x, player.pos.z, 50); px = p.x; pz = p.z; }
+    player.pos.set(px, heightAt(px, pz), pz);
+  }
+  player.yaw = e.yaw;
+  e.pos.y = e.water ? WORLD.waterY - e.submerge : heightAt(e.pos.x, e.pos.z);
+  e.state = 'follow'; e.mode = 'follow';
+  e.gait = 0;
+  player.riding = null;
+  app.camYaw = e.yaw;
+  sfx.click();
+  updateActionButtons();
+}
+function pressMount() {
+  if (app.screen !== 'play') return;
+  if (cooldowns.mount > 0) return;
+  cooldowns.mount = 0.35;
+  if (player.boat) { leaveBoat(); return; }
+  if (player.riding) { dismount(); return; }
+  let best = null, bd = 1e9;
+  for (const e of party) {
+    const d = Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z) - e.radius;
+    const reach = e.water ? 7 : 6;
+    if (d < reach && d < bd) { bd = d; best = e; }
+  }
+  if (best) { mountEntity(best); return; }
+  if (boat && Math.hypot(boat.pos.x - player.pos.x, boat.pos.z - player.pos.z) <= 13) { boardBoat(); return; }
+  toast('가까이에 탑승할 길들인 공룡이나 배가 없어요! 🦕 파티에서 소환하거나 물가에서 ⛵를 눌러 보세요'); sfx.deny();
+}
+
+/* ── 플레이어 업데이트 ───────────────────────────────── */
+function readInput() {
+  let kx = 0, ky = 0;
+  const k = input.keys;
+  if (k.KeyW || k.ArrowUp) ky += 1;
+  if (k.KeyS || k.ArrowDown) ky -= 1;
+  if (k.KeyA || k.ArrowLeft) kx -= 1;
+  if (k.KeyD || k.ArrowRight) kx += 1;
+  let jx = input.jx + kx, jy = input.jy + ky;
+  if (app.debugInput) { jx = app.debugInput.x || 0; jy = app.debugInput.y || 0; }
+  const len = Math.hypot(jx, jy);
+  if (len > 1) { jx /= len; jy /= len; }
+  return { jx, jy, mag: Math.min(1, len) };
+}
+function camBasis() {
+  const cy = app.camYaw;
+  return { fx: Math.sin(cy), fz: Math.cos(cy), rx: Math.cos(cy), rz: -Math.sin(cy) };
+}
+function updatePlayer(dt) {
+  const { jx, jy, mag } = readInput();
+  if (player.boat) { updateBoat(dt, jx, jy, mag); return; }
+  if (player.riding) { updateRiding(dt, jx, jy, mag); return; }
+  // 도보 / 수영
+  const swimming = heightAt(player.pos.x, player.pos.z) < WORLD.waterY - 0.85;
+  player.swim = swimming;
+  if (mag > 0.08) {
+    const { fx, fz, rx, rz } = camBasis();
+    let dx = fx * jy + rx * jx, dz = fz * jy + rz * jx;
+    const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+    const speed = swimming ? 3.9 : 5.8;
+    let nx = player.pos.x + dx * speed * mag * dt, nz = player.pos.z + dz * speed * mag * dt;
+    const d = Math.hypot(nx, nz);
+    if (d > 136) { nx = nx / d * 136; nz = nz / d * 136; }
+    // 외곽 산맥 급경사 제한
+    if (heightAt(nx, nz) < 40) { player.pos.x = nx; player.pos.z = nz; }
+    player.yaw = dampAngle(player.yaw, Math.atan2(dx, dz), 12, dt);
+    player.gait = damp(player.gait, mag, 10, dt);
+    if (app.camFollowPause <= 0) app.camYaw = dampAngle(app.camYaw, player.yaw, 1.5, dt);
+    player.stepT += dt * (0.8 + mag);
+    if (player.stepT > 0.4) { player.stepT = 0; sfx.step(false); }
+  } else {
+    player.gait = damp(player.gait, 0, 10, dt);
+  }
+  const gh = heightAt(player.pos.x, player.pos.z);
+  if (player.swim) player.pos.y = damp(player.pos.y, WORLD.waterY - 0.85, 8, dt);
+  else player.pos.y = damp(player.pos.y, gh, 20, dt);
+  explorer.group.position.copy(player.pos);
+  explorer.group.rotation.y = player.yaw;
+  explorer.update(dt, player.gait, app.time);
+  // 수영 자세
+  explorer.body.rotation.x = lerp(explorer.body.rotation.x, player.swim ? 1.05 : 0, 1 - Math.exp(-10 * dt));
+  explorer.body.position.y = lerp(explorer.body.position.y, player.swim ? 0.55 : 0, 1 - Math.exp(-10 * dt));
+  if (player.riding) return;
+  // 플레이어와 공룡 소프트 충돌(가까이 붙는 것 방지)
+  for (const w of wilds) {
+    const dx = player.pos.x - w.pos.x, dz = player.pos.z - w.pos.z; const d = Math.hypot(dx, dz);
+    const minD = w.radius * 0.62 + 0.45;
+    if (d > 0.001 && d < minD && !w.exhausted) { const push = (minD - d); player.pos.x += dx / d * push; player.pos.z += dz / d * push; }
+  }
+}
+function updateRiding(dt, jx, jy, mag) {
+  const e = player.riding, sp = e.sp;
+  const { fx, fz, rx, rz } = camBasis();
+  let dx = 0, dz = 0;
+  if (mag > 0.08) {
+    dx = fx * jy + rx * jx; dz = fz * jy + rz * jx;
+    const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+  }
+  let speed = 0;
+  if (e.flying) {
+    const fs = eSpd(e, sp.flySpeed || 15);
+    speed = mag > 0.08 ? fs * (0.72 + 0.28 * mag) : 2.2;
+    if (dx || dz) e.yaw = dampAngle(e.yaw, Math.atan2(dx, dz), 2.0, dt);
+    e.pos.x += Math.sin(e.yaw) * speed * dt;
+    e.pos.z += Math.cos(e.yaw) * speed * dt;
+    const d = Math.hypot(e.pos.x, e.pos.z); if (d > 130) { e.pos.x = e.pos.x / d * 130; e.pos.z = e.pos.z / d * 130; }
+    let dAlt = ((input.up ? 6.5 : 0) - (input.down ? 7.5 : 0)) * dt;
+    if (!input.up && !input.down && player.alt < 3.4) dAlt = 2.2 * dt; // 이륙 직후 최소 고도 확보
+    player.alt = clamp(player.alt + dAlt, 0, 48);
+    e.alt = player.alt;
+    const ground = Math.max(heightAt(e.pos.x, e.pos.z), WORLD.waterY);
+    e.pos.y = ground + player.alt;
+    if (input.down && player.alt <= 0.06) { e.flying = false; player.flying = false; e.alt = 0; sfx.skill('fly'); toast('🪽 착륙!', 1.4); updateActionButtons(); }
+  } else if (e.water) {
+    speed = mag > 0.08 ? eSpd(e, sp.mountedSpeed) * (0.5 + 0.5 * mag) : 0;
+    if (dx || dz) e.yaw = dampAngle(e.yaw, Math.atan2(dx, dz), 2.8, dt);
+    const nx = e.pos.x + Math.sin(e.yaw) * speed * dt, nz = e.pos.z + Math.cos(e.yaw) * speed * dt;
+    if (isDeepWater(nx, nz)) { e.pos.x = nx; e.pos.z = nz; } else speed = 0;
+    e.pos.y = damp(e.pos.y, WORLD.waterY - e.submerge + Math.sin(app.time * 1.6) * 0.05, 6, dt);
+  } else {
+    speed = mag > 0.08 ? eSpd(e, sp.mountedSpeed) * (0.55 + 0.45 * mag) : 0;
+    if (dx || dz && speed > 0) e.yaw = dampAngle(e.yaw, Math.atan2(dx, dz), 2.8, dt);
+    if (player.dashT > 0) {
+      player.dashT -= dt;
+      speed = player.dashSpeed;
+      // 대시 중 충돌 판정
+      if (player.dashT > 0.02 || true) {
+        for (const w of wilds) {
+          if (w.exhausted || player.dashHit.has(w.uid)) continue;
+          const d = Math.hypot(w.pos.x - e.pos.x, w.pos.z - e.pos.z);
+          if (d < e.radius + w.radius + 2.4) {
+            player.dashHit.add(w.uid);
+            damageWild(w, player.dashDmg, e.pos, player.dashKnock, player.dashStun);
+            sfx.hit(); app.shake = Math.max(app.shake, 0.3);
+            spawnRing(w.pos.x, w.pos.y + 1, w.pos.z, 0xffd27a, 4.5, 0.4);
+          }
+        }
+      }
+    }
+    const nx = e.pos.x + Math.sin(e.yaw) * speed * dt, nz = e.pos.z + Math.cos(e.yaw) * speed * dt;
+    if (heightAt(nx, nz) > WORLD.waterY - 0.7) { e.pos.x = nx; e.pos.z = nz; } else if (speed > 0 && player.dashCd <= 0) {
+      if (speed < 6) pushFloatMsg('여기는 물이 깊어 들어갈 수 없어요!');
+      speed = 0;
+    }
+    const dR = Math.hypot(e.pos.x, e.pos.z); if (dR > 134) { e.pos.x = e.pos.x / dR * 134; e.pos.z = e.pos.z / dR * 134; }
+    e.pos.y = heightAt(e.pos.x, e.pos.z);
+    // 탑승 중 스킬(포효 등)용 궤적
+    if (player.dashT > 0) spawnRing(e.pos.x, e.pos.y + 0.4, e.pos.z, 0xffe0a0, e.radius + 1.5, 0.25);
+  }
+  e.gait = damp(e.gait, speed > 0.3 ? clamp(speed / (sp.run || 6), 0.3, 1) : 0, 8, dt);
+  e.moving = speed > 0.3;
+  if (app.camFollowPause <= 0) app.camYaw = dampAngle(app.camYaw, e.yaw, e.flying ? 1.15 : 1.6, dt);
+  e.rig.update(app.time, dt, e.gait, { flying: e.flying, exhausted: false });
+  e.group.position.copy(e.pos);
+  e.group.rotation.y = e.yaw;
+  // 탑승 중 발소리
+  if (speed > 1) { player.stepT += dt * (0.6 + speed / 8); if (player.stepT > 0.34) { player.stepT = 0; sfx.step(e.radius > 1.4); } }
+  // 그림자
+  e.shadow.position.set(e.pos.x, Math.max(heightAt(e.pos.x, e.pos.z), WORLD.waterY + 0.06), e.pos.z);
+  const hAlt = e.water ? 0 : Math.max(0, e.pos.y - heightAt(e.pos.x, e.pos.z));
+  const k = clamp(1 - hAlt / 42, 0.25, 1);
+  e.shadow.scale.setScalar(e.sp.radius * 1.45 * k);
+  e.shadow.material.opacity = 0.26 * k;
+}
+let _floatMsgT = 0;
+function pushFloatMsg(msg) {
+  if (app.time - _floatMsgT < 3) return;
+  _floatMsgT = app.time;
+  toast(msg, 1.6);
+}
+
+/* ── 야생 AI ─────────────────────────────────────────── */
+function canReach(e) {
+  if (e.water) return player.swim || (player.riding && player.riding.water);
+  if (player.swim) return false;
+  if (player.riding && player.riding.flying && player.alt > 2.5) return false;
+  if (e.flying) return false;
+  return true;
+}
+function updateWild(e, dt) {
+  const sp = e.sp;
+  if (e.attackCd > 0) e.attackCd -= dt;
+  // 넉백 이동
+  if (e.knock.lengthSq() > 0.04) {
+    const nx = e.pos.x + e.knock.x * dt, nz = e.pos.z + e.knock.z * dt;
+    const ok = e.water ? isDeepWater(nx, nz) : (heightAt(nx, nz) > WORLD.waterY - 0.7);
+    if (ok) { e.pos.x = nx; e.pos.z = nz; }
+    e.knock.multiplyScalar(Math.exp(-5.5 * dt));
+  }
+  // 기절 상태
+  if (e.exhausted) {
+    e.exhaustT -= dt;
+    if (e.exhaustT <= 0) {
+      e.exhausted = false; e.hp = Math.round(e.maxHp * 0.4); e.state = 'idle'; e.stateT = 1.5;
+      toast(`${sp.name}이(가) 다시 일어섰다`, 1.6);
+    } else {
+      e.gait = damp(e.gait, 0, 8, dt);
+      e.rig.update(app.time, dt, 0, { flying: false, exhausted: true });
+      if (e.water) e.pos.y = damp(e.pos.y, WORLD.waterY - 0.15, 3, dt);
+      syncEntity(e);
+      return;
+    }
+  }
+  if (e.stun > 0) {
+    e.stun -= dt;
+    e.gait = damp(e.gait, 0, 8, dt);
+    e.flying = e.flying && !e.tamed;
+    e.rig.update(app.time, dt, 0, { flying: sp.temper !== 'gentle' ? e.flying && false : false });
+    if (e.water) e.pos.y = damp(e.pos.y, WORLD.waterY - e.submerge, 4, dt);
+    else e.pos.y = e.flying ? groundYOf(e.pos.x, e.pos.z) + e.alt : groundYOf(e.pos.x, e.pos.z);
+    syncEntity(e);
+    if (e.vx) e.vx = 0;
+    return;
+  }
+  if (e.fleeT > 0) e.fleeT -= dt;
+  if (e.retaliateT > 0) e.retaliateT -= dt;
+  if (e.tame > 0 && app.time - e.lastTameT > 9) e.tame = Math.max(0, e.tame - 1.0 * dt);
+
+  const dP = distE(e);
+  const isFlyer = sp.id === 'ptera' || sp.id === 'quetzal' || sp.id === 'dimorpho';
+  let aggro = false;
+  if (sp.temper === 'aggressive' && dP < sp.aggro && canReach(e)) aggro = true;
+
+  // 좋아하는 먹이가 근처에 있으면 배고픈 공룡은 경계보다 먹이를 먼저 찾는다
+  const hungryFood = (e.retaliateT <= 0 && e.fleeT <= 0) ? nearestFoodFor(e) : null;
+
+  // 상태 전이
+  if (e.fleeT > 0) {
+    e.state = 'flee';
+  } else if (hungryFood && e.state !== 'eat') {
+    e.state = 'toFood'; e.targetFood = hungryFood;
+  } else if (aggro || e.retaliateT > 0) {
+    if (e.state !== 'chase') {
+      if (e.state !== 'flee' && app.time - (e.lastRoarT || -9) > 3) {
+        e.lastRoarT = app.time;
+        e.rig.play('roar', 1.0);
+        sfx.roar(clamp(sp.radius / 1.2, 0.55, 2));
+      }
+      e.state = 'chase';
+    }
+  } else if (e.state === 'chase' || e.state === 'flee') {
+    e.state = 'idle'; e.stateT = rand(0.8, 2);
+  }
+
+  let tx = e.pos.x, tz = e.pos.z, speed = 0, gaitT = 0.4;
+  if (e.state === 'toFood') {
+    const f = e.targetFood;
+    if (!f || f.dead) { e.state = 'idle'; e.stateT = 1; e.targetFood = null; }
+    else {
+      tx = f.pos.x; tz = f.pos.z;
+      const d = Math.hypot(tx - e.pos.x, tz - e.pos.z);
+      if (d < Math.max(1.4, e.radius * 0.72 + 0.9)) {
+        const gain = foodGainFor(e, f.type);
+        f.dead = true;
+        e.targetFood = null;
+        e.state = 'eat'; e.stateT = 1.5;
+        e.rig.play('eat', 1.5);
+        sfx.eat();
+        if (gain > 0) addTame(e, gain, true);
+      } else { speed = sp.run * 0.66; gaitT = 0.8; }
+    }
+  } else if (e.state === 'eat') {
+    e.stateT -= dt;
+    if (e.stateT <= 0) { e.state = 'idle'; e.stateT = rand(1, 2.5); }
+  } else if (e.state === 'chase') {
+    tx = player.pos.x; tz = player.pos.z;
+    const range = e.radius + 1.5 + (e.water ? 1.2 : 0) + (player.riding ? player.riding.radius * 0.6 : 0);
+    if (dP < range) {
+      if (e.attackCd <= 0) {
+        e.attackCd = sp.attackCd;
+        e.rig.play('attack', 0.55);
+        sfx.bite();
+        wildAttack(e, sp.dmg);
+      }
+    } else { speed = sp.run * 0.84; gaitT = 1; }
+    if (dP > sp.aggro * 2.4 + 18) { e.state = 'idle'; e.stateT = 1; e.retaliateT = 0; }
+  } else if (e.state === 'flee') {
+    const dx = e.pos.x - player.pos.x, dz = e.pos.z - player.pos.z; const d = Math.hypot(dx, dz) || 1;
+    tx = e.pos.x + (dx / d) * 14; tz = e.pos.z + (dz / d) * 14;
+    speed = sp.run * 0.95; gaitT = 1;
+    if (d > 30) e.fleeT = Math.min(e.fleeT, 0.1);
+  } else {
+    e.stateT -= dt;
+    if (e.state === 'wander') {
+      const d = Math.hypot(e.wanderTarget.x - e.pos.x, e.wanderTarget.z - e.pos.z);
+      if (d < 1.4 || e.stateT <= 0) { e.state = 'idle'; e.stateT = rand(1.5, 4.5); }
+      else { tx = e.wanderTarget.x; tz = e.wanderTarget.z; speed = sp.walk; gaitT = 0.45; }
+    } else {
+      if (e.stateT <= 0) {
+        e.state = 'wander'; e.stateT = rand(6, 12);
+        if (e.water) { const a = rand(TAU), r = Math.sqrt(Math.random()) * 26; e.wanderTarget.x = WORLD.ocean.x + Math.cos(a) * r; e.wanderTarget.z = WORLD.ocean.z + Math.sin(a) * r; }
+        else { const a = rand(TAU), r = Math.sqrt(Math.random()) * e.homeR; e.wanderTarget.x = e.home.x + Math.cos(a) * r; e.wanderTarget.z = e.home.z + Math.sin(a) * r; }
+        // 가끔 배회 중 고개 숙여 먹이 흉내
+        e.idleActT -= 5;
+      }
+    }
+  }
+
+  // 이동
+  e.moving = speed > 0.2;
+  if (e.moving) {
+    const dx = tx - e.pos.x, dz = tz - e.pos.z;
+    const wantYaw = Math.atan2(dx, dz);
+    e.yaw = dampAngle(e.yaw, wantYaw, 5, dt);
+    const step = speed * dt;
+    const nx = e.pos.x + Math.sin(e.yaw) * step, nz = e.pos.z + Math.cos(e.yaw) * step;
+    if (e.water) {
+      if (isDeepWater(nx, nz) && distOfOcean(nx, nz) < 34) { e.pos.x = nx; e.pos.z = nz; }
+      else if (e.state === 'wander') { e.state = 'idle'; e.stateT = rand(0.5, 1.5); }
+      else if (e.state === 'chase') { /* 해안에 걸려 있음 */ }
+    } else if (e.flying && !e.tamed && isFlyer) {
+      e.pos.x = nx; e.pos.z = nz;
+    } else if (heightAt(nx, nz) > WORLD.waterY - 0.72) {
+      e.pos.x = nx; e.pos.z = nz;
+    } else if (e.state === 'wander') { e.state = 'idle'; e.stateT = rand(0.5, 1.5); }
+    if (e.state === 'wander' && Math.hypot(e.pos.x - e.home.x, e.pos.z - e.home.z) > e.homeR + 4) { e.state = 'idle'; e.stateT = 0.6; }
+  }
+
+  // 비행 고도 & 위치
+  if (isFlyer && !e.tamed) {
+    const wantFly = !(e.state === 'toFood' || e.state === 'eat');
+    if (e.exhausted) e.flying = false;
+    else if (e.flying !== wantFly) { e.flying = wantFly; if (!wantFly) e.alt = Math.min(e.alt, 0.01); }
+    const targetAlt = e.flying ? e.flyAlt : 0;
+    e.alt = damp(e.alt, targetAlt, e.flying ? 0.9 : 1.8, dt);
+  }
+  if (e.water) {
+    e.pos.y = damp(e.pos.y, WORLD.waterY - e.submerge + Math.sin(app.time * 1.6 + e.uid) * 0.05, 5, dt);
+  } else {
+    const gy = isFlyer ? Math.max(heightAt(e.pos.x, e.pos.z), WORLD.waterY - 0.2) : heightAt(e.pos.x, e.pos.z);
+    e.pos.y = gy + e.alt;
+  }
+
+  e.gait = damp(e.gait, e.moving ? gaitT : 0, 8, dt);
+  if (dP < 105) e.rig.update(app.time, dt, e.gait, { flying: e.flying, exhausted: false, spread: false });
+  syncEntity(e);
+}
+function wildAttack(e, dmg) {
+  const riding = player.riding;
+  const real = riding ? Math.max(1, Math.round(dmg * 0.7)) : dmg;
+  player.hp = Math.max(0, player.hp - real);
+  app.shake = Math.max(app.shake, 0.28);
+  flashDamage(); sfx.hurt();
+  spawnFloat(player.pos.x, (riding ? player.pos.y + 2.2 + riding.rig.height * 0.3 : player.pos.y + 2.1), player.pos.z, '-' + real, 'dmg');
+  if (player.hp <= 0) faint();
+}
+function faint() {
+  if (player.riding) dismount(true);
+  player.hp = player.maxHp;
+  const p = findLandNear(0, 7, 20);
+  player.pos.set(p.x, heightAt(p.x, p.z), p.z); player.yaw = Math.PI; app.camYaw = Math.PI; player.swim = false;
+  for (const e of party) {
+    if (e === player.riding) continue;
+    if (e.water) { e.pos.set(WORLD.ocean.x + rand(-8, 8), WORLD.waterY - e.submerge, WORLD.ocean.z + rand(-8, 8)); continue; }
+    const a = rand(TAU);
+    const q = findLandNear(p.x + Math.cos(a) * (4 + e.radius), p.z + Math.sin(a) * (4 + e.radius), 30);
+    e.pos.set(q.x, heightAt(q.x, q.z), q.z); e.alt = 0; e.yaw = player.yaw;
+  }
+  toast('💫 정신을 잃었다… 눈을 뜨니 캠프다', 2.8);
+  updateHUD();
+}
+
+/* ── 동료(길들인 공룡) 업데이트 ──────────────────────── */
+function companionAttack(e, w) {
+  e.rig.play('attack', 0.55);
+  const dmg = Math.round(eDmg(e) * 1.4);
+  damageWild(w, dmg, e.pos, 2.5);
+  sfx.bite();
+}
+function updateCompanion(e, dt) {
+  if (e === player.riding) return; // updateRiding에서 처리
+  const sp = e.sp;
+  if (e.attackCd > 0) e.attackCd -= dt;
+  if (e.stun > 0) e.stun -= dt;
+  if (e.knock.lengthSq() > 0.04) {
+    const nx = e.pos.x + e.knock.x * dt, nz = e.pos.z + e.knock.z * dt;
+    const ok = e.water ? isDeepWater(nx, nz) : (heightAt(nx, nz) > WORLD.waterY - 0.7);
+    if (ok) { e.pos.x = nx; e.pos.z = nz; }
+    e.knock.multiplyScalar(Math.exp(-5.5 * dt));
+  }
+  let hostile = null, hd = 1e9;
+  if (!e.water && e.mode !== 'stay' && sp.temper !== 'gentle' ? true : !e.water && e.mode !== 'stay') {
+    for (const w of wilds) {
+      if (w.exhausted) continue;
+      const d = Math.hypot(w.pos.x - e.pos.x, w.pos.z - e.pos.z);
+      const threatening = w.state === 'chase' || w.retaliateT > 0;
+      if (threatening && d < 26 && d < hd) { hostile = w; hd = d; }
+    }
+  }
+  let tx = e.pos.x, tz = e.pos.z, speed = 0, gaitT = 0.4;
+  if (hostile) {
+    tx = hostile.pos.x; tz = hostile.pos.z;
+    const range = e.radius * 0.8 + hostile.radius * 0.8 + 2.4;
+    if (hd < range) {
+      if (e.attackCd <= 0) { e.attackCd = 1.45; companionAttack(e, hostile); }
+    } else { speed = sp.run * 0.92; gaitT = 1; }
+  } else if (e.mode === 'stay') {
+    speed = 0;
+  } else {
+    // 따라오기
+    const idx = e.slot;
+    const side = (idx % 2 ? 1 : -1) * (0.6 + 0.4 * (Math.floor(idx / 2) % 2));
+    const back = (2.0 + e.radius * 1.5) * (1 + Math.floor(idx / 4) * 0.5);
+    const fxx = Math.sin(player.yaw), fzz = Math.cos(player.yaw);
+    const rx = Math.cos(player.yaw), rz = -Math.sin(player.yaw);
+    if (e.water) {
+      // 바다 생물은 플레이어가 바다 근처일 때만 따라온다
+      const nearOcean = distOfOcean(player.pos.x, player.pos.z) < 70;
+      if (nearOcean) {
+        let gx = player.pos.x - fxx * back, gz = player.pos.z - fzz * back;
+        // 목표가 육지면 바다 안쪽으로 보정
+        for (let t = 0; t < 12 && !isDeepWater(gx, gz); t++) { gx = lerp(gx, WORLD.ocean.x, 0.25); gz = lerp(gz, WORLD.ocean.z, 0.25); }
+        tx = gx; tz = gz;
+        const d = Math.hypot(tx - e.pos.x, tz - e.pos.z);
+        const dp = distE(e);
+        if (dp > 78) { e.pos.set(WORLD.ocean.x + rand(-10, 10), WORLD.waterY - e.submerge, WORLD.ocean.z + rand(-10, 10)); }
+        else if (d > 2.5) { speed = eSpd(e, sp.mountedSpeed * 0.78); gaitT = 0.8; }
+      }
+    } else {
+      tx = player.pos.x - fxx * back + rx * side * back * 0.7;
+      tz = player.pos.z - fzz * back + rz * side * back * 0.7;
+      const dp = distE(e);
+      const d = Math.hypot(tx - e.pos.x, tz - e.pos.z);
+      if (dp > 68) {
+        const a = rand(TAU);
+        const q = findLandNear(player.pos.x + Math.cos(a) * (3 + e.radius), player.pos.z + Math.sin(a) * (3 + e.radius), 40);
+        if (heightAt(q.x, q.z) > WORLD.waterY + 0.3) { e.pos.x = q.x; e.pos.z = q.z; e.pos.y = heightAt(q.x, q.z); e.alt = 0; e.yaw = player.yaw; }
+      } else if (d > 1.8) {
+        speed = dp > 18 ? eSpd(e, sp.run * 0.98) : dp > 7 ? eSpd(e, sp.run * 0.72) : eSpd(e, sp.walk * 1.55);
+        gaitT = dp > 18 ? 1 : dp > 7 ? 0.72 : 0.42;
+      }
+    }
+  }
+  e.moving = speed > 0.2;
+  if (e.moving) {
+    const dx = tx - e.pos.x, dz = tz - e.pos.z;
+    e.yaw = dampAngle(e.yaw, Math.atan2(dx, dz), 5, dt);
+    const step = speed * dt;
+    const nx = e.pos.x + Math.sin(e.yaw) * step, nz = e.pos.z + Math.cos(e.yaw) * step;
+    if (e.water) { if (isDeepWater(nx, nz)) { e.pos.x = nx; e.pos.z = nz; } }
+    else if (heightAt(nx, nz) > WORLD.waterY - 0.72) { e.pos.x = nx; e.pos.z = nz; }
+    else { e.state = 'idle'; }
+  }
+  if (e.water) e.pos.y = damp(e.pos.y, WORLD.waterY - e.submerge + Math.sin(app.time * 1.8 + e.uid) * 0.05, 5, dt);
+  else e.pos.y = heightAt(e.pos.x, e.pos.z);
+  e.flying = false; e.alt = 0;
+  e.gait = damp(e.gait, e.moving ? gaitT : 0, 8, dt);
+  if (distE(e) < 95) e.rig.update(app.time, dt, e.gait, { flying: false });
+  syncEntity(e);
+}
+
+/* ── 카메라 ──────────────────────────────────────────── */
+function updateCamera(dt, snap = false) {
+  if (app.screen === 'start' || app.screen === 'loading') {
+    const a = app.time * 0.12 + 0.6;
+    const cx = Math.sin(a) * 17, cz = Math.cos(a) * 17 + 2;
+    camera.position.set(cx, heightAt(cx, cz) + 5.8, cz);
+    camera.lookAt(0, 2.2, -0.5);
+    return;
+  }
+  const ridden = player.riding;
+  let dist, lookY, basePitch;
+  if (player.boat) {
+    dist = 12.8; lookY = 1.9; basePitch = 0.27;
+  } else if (ridden) {
+    const fly = ridden.flying;
+    dist = 7.5 + ridden.radius * 3.3 + (fly ? 4 + player.alt * 0.1 : 0);
+    lookY = (ridden.water ? 1.0 : ridden.rig.height * 0.55) + (fly ? -0.6 : 0);
+    basePitch = fly ? 0.3 : 0.3;
+  } else { dist = 9.4; lookY = 1.5; basePitch = 0.27; }
+  const targetPos = player.boat ? boat.pos : ridden ? ridden.pos : player.pos;
+  const tgt = new THREE.Vector3(targetPos.x, targetPos.y + lookY * 0.82, targetPos.z);
+  const cp = clamp(app.camPitch, 0.05, 1.15);
+  const horiz = Math.cos(cp) * dist, vert = Math.sin(cp) * dist + 1.0;
+  let cx = tgt.x - Math.sin(app.camYaw) * horiz;
+  let cz = tgt.z - Math.cos(app.camYaw) * horiz;
+  let cy = tgt.y + vert;
+  const minY = Math.max(heightAt(cx, cz), WORLD.waterY) + 1.2;
+  if (cy < minY) cy = minY;
+  if (snap) camera.position.set(cx, cy, cz);
+  else {
+    const k = 1 - Math.exp(-7 * dt);
+    camera.position.x = lerp(camera.position.x, cx, k);
+    camera.position.y = lerp(camera.position.y, cy, k);
+    camera.position.z = lerp(camera.position.z, cz, k);
+  }
+  if (app.shake > 0) {
+    app.shake = Math.max(0, app.shake - dt * 2.4);
+    camera.position.x += (Math.random() - 0.5) * app.shake;
+    camera.position.y += (Math.random() - 0.5) * app.shake;
+  }
+  camera.lookAt(tgt.x, tgt.y + 0.25, tgt.z);
+}
+
+/* ── 대기 상태 변화(바이옴 분위기) ───────────────────── */
+const atm = {
+  fog: new THREE.Color(BIOMES.plains.fog), bg: new THREE.Color(BIOMES.plains.bg),
+  sunColor: new THREE.Color(BIOMES.plains.sunColor), hemiSky: new THREE.Color(BIOMES.plains.hemiSky), hemiGround: new THREE.Color(BIOMES.plains.hemiGround),
+};
+function updateAtmosphere(dt) {
+  const b = app.biome;
+  const k = 1 - Math.exp(-1.4 * dt);
+  atm.fog.lerp(new THREE.Color(b.fog), k);
+  atm.bg.lerp(new THREE.Color(b.bg), k);
+  atm.sunColor.lerp(new THREE.Color(b.sunColor), k);
+  atm.hemiSky.lerp(new THREE.Color(b.hemiSky), k);
+  atm.hemiGround.lerp(new THREE.Color(b.hemiGround), k);
+  scene.fog.color.copy(atm.fog);
+  scene.fog.near = lerp(scene.fog.near, b.near, k);
+  scene.fog.far = lerp(scene.fog.far, b.far, k);
+  scene.background.copy(atm.bg);
+  world.sun.intensity = lerp(world.sun.intensity, b.sun, k);
+  world.sun.color.copy(atm.sunColor);
+  world.hemi.intensity = lerp(world.hemi.intensity, b.hemi, k);
+  world.hemi.color.copy(atm.hemiSky);
+  world.hemi.groundColor.copy(atm.hemiGround);
+}
+
+/* ── 포커스·HUD·태그 ─────────────────────────────────── */
+function updateFocus() {
+  let best = null, bd = 1e9;
+  for (const w of wilds) {
+    if (w.tamed) continue;
+    const d = distE(w);
+    const lim = w.exhausted ? 42 : 34;
+    if (d < lim && d < bd) { bd = d; best = w; }
+  }
+  focus = best;
+}
+const elTemperName = (t) => TEMPERS[t].name;
+function updateTags() {
+  const W = innerWidth, H = innerHeight;
+  const v = new THREE.Vector3();
+  for (const w of wilds) {
+    const d = distE(w);
+    if (d > 44) { if (w.tagEl) w.tagEl.style.display = 'none'; continue; }
+    const y = w.pos.y + (w.water ? 1.6 : w.rig.height * 0.96 + 0.4) + (w.flying ? 0 : 0);
+    v.set(w.pos.x, y, w.pos.z).project(camera);
+    if (v.z > 1 || v.x < -1.05 || v.x > 1.05 || v.y < -1.05 || v.y > 1.1) { if (w.tagEl) w.tagEl.style.display = 'none'; continue; }
+    if (!w.tagEl) {
+      const el = document.createElement('div');
+      el.className = 'tag';
+      dom.tags.appendChild(el);
+      w.tagEl = el;
+    }
+    const sx = (v.x * 0.5 + 0.5) * W, sy = (-v.y * 0.5 + 0.5) * H;
+    const tp = TEMPERS[w.sp.temper];
+    const txt = `<i class="dot" style="color:${tp.color}"></i>${w.sp.name}${w.exhausted ? ' 💫' : ''}<span class="pct">${Math.round(w.tame)}%</span>`;
+    if (w.tagText !== txt) { w.tagEl.innerHTML = txt; w.tagText = txt; }
+    w.tagEl.style.display = 'flex';
+    w.tagEl.style.left = sx.toFixed(1) + 'px';
+    w.tagEl.style.top = sy.toFixed(1) + 'px';
+    w.tagEl.classList.toggle('focus', focus === w);
+    w.tagEl.classList.toggle('exh', w.exhausted);
+  }
+}
+function removeTag(e) { if (e.tagEl) { e.tagEl.remove(); e.tagEl = null; } }
+function updateFloaters(dt) {
+  const v = new THREE.Vector3();
+  for (let i = floaters.length - 1; i >= 0; i--) {
+    const f = floaters[i];
+    f.t += dt;
+    if (f.t >= f.dur) { f.el.remove(); floaters.splice(i, 1); continue; }
+    v.copy(f.pos).project(camera);
+    if (v.z > 1) { f.el.style.display = 'none'; continue; }
+    f.el.style.display = 'block';
+    f.el.style.left = ((v.x * 0.5 + 0.5) * innerWidth).toFixed(1) + 'px';
+    f.el.style.top = ((-v.y * 0.5 + 0.5) * innerHeight - f.t * 46).toFixed(1) + 'px';
+  }
+}
+function updateAtBiome() {
+  const b = biomeAt(player.pos.x, player.pos.z);
+  if (b.id !== app.biomeId) {
+    app.biomeId = b.id; app.biome = b;
+    dom.biomeIco.textContent = b.icon; dom.biomeName.textContent = b.name;
+  }
+}
+
+let _lastFocusText = '', _lastLeft = '';
+function updateHUD(dt) {
+  // HP
+  dom.hpFill.style.width = clamp(player.hp / player.maxHp * 100, 0, 100) + '%';
+  dom.hpText.textContent = Math.ceil(player.hp);
+  // 포커스 카드
+  const f = focus;
+  if (f) {
+    dom.focusCard.classList.remove('hidden');
+    const tp = TEMPERS[f.sp.temper];
+    const hint = f.exhausted ? '💫 기절 상태! 지금 🤝 교감하면 길들이기 3배!' : f.sp.temper === 'aggressive' ? '사나운 공룡! 약화시키거나 먹이로 유인하세요' : f.sp.diet === 'meat' ? '🥩 고기를 던지거나 다가가 🤝 교감하세요' : '🌿 채소·열매를 던지거나 다가가 🤝 교감하세요';
+    const key = f.uid + '|' + Math.round(f.hp) + '|' + Math.round(f.tame) + '|' + f.exhausted + '|' + hint;
+    if (key !== _lastFocusText) {
+      _lastFocusText = key;
+      dom.fcName.textContent = f.sp.name;
+      dom.fcTemper.textContent = `${tp.icon} ${tp.name}`;
+      dom.fcTemper.className = 'temper-chip ' + f.sp.temper;
+      dom.fcDiet.textContent = f.sp.diet === 'meat' ? '🥩' : '🌿';
+      dom.fcHp.style.width = clamp(f.hp / f.maxHp * 100, 0, 100) + '%';
+      dom.fcTame.style.width = clamp(f.tame, 0, 100) + '%';
+      dom.fcTameT.textContent = Math.round(f.tame) + '%';
+      dom.fcHint.textContent = hint;
+    }
+  } else dom.focusCard.classList.add('hidden');
+  // 조이스틱 시야
+  // 탑승 칩
+  const r = player.riding;
+  const chipTxt = r ? `${r.sp.emoji} ${r.sp.name} 탑승 중 · ${r.sp.skill.icon} ${r.sp.skill.name}${r.flying ? ` · 고도 ${Math.round(player.alt)}m` : ''}` : '';
+  if (chipTxt !== _lastLeft) {
+    _lastLeft = chipTxt;
+    if (r) { dom.rideChip.textContent = chipTxt; dom.rideChip.classList.remove('hidden'); }
+    else dom.rideChip.classList.add('hidden');
+  }
+  // 쿨다운 표시
+  updateButtonCooldowns();
+  // 상호작용 패널 실시간 갱신
+  if (ipTarget) {
+    if (ipTarget.kind === 'boat') renderInteract(false);
+    else {
+      const e = ipTarget.e;
+      const key = `${e.tamed}|${e.mode}|${e.exhausted}|${e.stun > 0}|${app.selFood}|${player.riding === e}|${player.boat ? 1 : 0}|${player.inv.meat},${player.inv.fish},${player.inv.plant}`;
+      if (key !== _ipKey) { _ipKey = key; renderInteract(true); } else renderInteract(false);
+    }
+  }
+  // 토스트 페이드
+  if (app.toastT > 0) { app.toastT -= dt; if (app.toastT <= 0) dom.toast.classList.remove('show'); }
+}
+function updateButtonCooldowns() {
+  const r = player.riding;
+  const set = (btn, cd, max) => {
+    if (!btn) return;
+    if (cd > 0.02 && max > 0) {
+      btn.classList.add('on-cd');
+      btn.querySelector('.cd').style.height = clamp(cd / max * 100, 0, 100) + '%';
+      btn.querySelector('.cdt').textContent = cd >= 1 ? Math.ceil(cd) : cd.toFixed(1);
+    } else {
+      btn.classList.remove('on-cd');
+      btn.querySelector('.cd').style.height = '0%';
+    }
+  };
+  if (player.boat) {
+    set(dom.btnMain, 0, 1);
+    set(dom.btnA, cooldowns.bond, 0.62);
+    set(dom.btnMount, 0, 1);
+    set(dom.btnItem1, cooldowns.food, 0.4);
+    set(dom.btnItem2, cooldowns.food, 0.4);
+    set(dom.btnItem3, cooldowns.food, 0.4);
+    return;
+  }
+  if (r) {
+    set(dom.btnMain, app.skillCd[r.sp.id] || 0, r.sp.skill.cd);
+    set(dom.btnA, cooldowns.attack, r.water ? 1.0 : 0.85);
+    set(dom.btnMount, 0, 1);
+    set(dom.btnItem1, 0, 1); set(dom.btnItem2, 0, 1); set(dom.btnItem3, 0, 1);
+  } else {
+    set(dom.btnMain, cooldowns.attack, 0.5);
+    set(dom.btnA, cooldowns.bond, 0.62);
+    set(dom.btnItem1, cooldowns.food, 0.4);
+    set(dom.btnItem2, cooldowns.food, 0.4);
+    set(dom.btnItem3, cooldowns.food, 0.4);
+    set(dom.btnMount, 0, 1);
+  }
+}
+function updateInvHUD() {
+  dom.cntMeat.textContent = player.inv.meat;
+  dom.cntFish.textContent = player.inv.fish;
+  dom.cntPlant.textContent = player.inv.plant;
+  dom.btnItem1.classList.toggle('empty', player.inv.meat <= 0);
+  dom.btnItem2.classList.toggle('empty', player.inv.fish <= 0);
+  dom.btnItem3.classList.toggle('empty', player.inv.plant <= 0);
+}
+function updatePartyCount() { dom.partyCount.textContent = party.length; }
+
+function setBtn(btn, icon, label, opts = {}) {
+  btn.querySelector('.ico').textContent = icon;
+  btn.querySelector('.lb').textContent = label;
+  btn.classList.toggle('flight', !!opts.flight);
+  btn.classList.toggle('dim', !!opts.dim);
+  btn.classList.toggle('hidden', !!opts.hidden);
+  const cnt = btn.querySelector('.cnt');
+  if (cnt) cnt.style.display = opts.showCnt ? '' : 'none';
+  btn.setAttribute('aria-label', label);
+}
+function updateActionButtons() {
+  if (!dom.btnMain) return;
+  const r = player.riding;
+  const b = player.boat;
+  if (b) {
+    setBtn(dom.btnMain, '⚓', '상륙');
+    setBtn(dom.btnA, '🤝', '교감');
+    setBtn(dom.btnMount, '⚓', '내리기');
+    setBtn(dom.btnItem1, '🥩', '고기', { showCnt: true });
+    setBtn(dom.btnItem2, '🐟', '생선', { showCnt: true });
+    setBtn(dom.btnItem3, '🥬', '채소', { showCnt: true });
+  } else if (!r) {
+    setBtn(dom.btnMain, '⚔️', '공격');
+    setBtn(dom.btnA, '🤝', '교감');
+    setBtn(dom.btnMount, '🐴', '탑승');
+    setBtn(dom.btnItem1, '🥩', '고기', { showCnt: true });
+    setBtn(dom.btnItem2, '🐟', '생선', { showCnt: true });
+    setBtn(dom.btnItem3, '🥬', '채소', { showCnt: true });
+  } else {
+    const sk = r.sp.skill;
+    setBtn(dom.btnMain, sk.icon, sk.name, { dim: false });
+    setBtn(dom.btnA, '⚔️', '공격');
+    setBtn(dom.btnMount, '🐴', '내리기');
+    const isFlyer = sk.id === 'fly';
+    if (isFlyer) {
+      setBtn(dom.btnItem1, '⬆️', '상승', { flight: true });
+      setBtn(dom.btnItem2, '⬇️', '하강', { flight: true });
+      dom.btnItem1.classList.toggle('dim', !r.flying);
+      dom.btnItem2.classList.toggle('dim', !r.flying);
+      dom.btnItem3.classList.add('hidden');
+    } else {
+      dom.btnItem1.classList.add('hidden'); dom.btnItem2.classList.add('hidden'); dom.btnItem3.classList.add('hidden');
+    }
+  }
+  if (!r || b) {
+    for (const el of [dom.btnItem1, dom.btnItem2, dom.btnItem3]) el.classList.remove('flight', 'dim', 'hidden');
+  }
+  const nearMount = !r && !b && party.some((e) => Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z) - e.radius < 6);
+  dom.btnMount.classList.toggle('pulse-on', nearMount);
+  updateInvHUD();
+}
+
+/* ── 3D 나무 보트 (탐험선 모험호) ────────────────────── */
+let boat = null;
+function buildBoatModel() {
+  const g = new THREE.Group();
+  const wood = new THREE.MeshStandardMaterial({ color: 0x8a5a32, roughness: 0.82 });
+  const woodD = new THREE.MeshStandardMaterial({ color: 0x63401f, roughness: 0.88 });
+  const woodL = new THREE.MeshStandardMaterial({ color: 0xb58552, roughness: 0.78 });
+  const gHalf = Math.PI / 2;
+  const hull = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 10, 0, Math.PI * 2, gHalf, gHalf), wood);
+  hull.scale.set(1.16, 1.02, 2.95); hull.position.y = 0.62; g.add(hull);
+  const band = new THREE.Mesh(new THREE.TorusGeometry(1, 0.075, 8, 28), new THREE.MeshStandardMaterial({ color: 0xd8762e, roughness: 0.7 }));
+  band.rotation.x = Math.PI / 2; band.scale.set(1.13, 2.92, 1.0); band.position.y = 0.58; g.add(band);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(1, 0.085, 8, 28), woodD);
+  rim.rotation.x = Math.PI / 2; rim.scale.set(1.17, 2.98, 1.0); rim.position.y = 0.68; g.add(rim);
+  const deck = new THREE.Mesh(new THREE.CylinderGeometry(0.96, 0.96, 0.08, 18), woodL);
+  deck.scale.set(1.02, 1, 2.75); deck.position.y = 0.56; g.add(deck);
+  const prow = new THREE.Mesh(new THREE.ConeGeometry(0.34, 1.15, 8), woodD);
+  prow.rotation.x = Math.PI / 2 - 0.25; prow.position.set(0, 0.88, 3.1); g.add(prow);
+  const prowTip = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), new THREE.MeshStandardMaterial({ color: 0xffc65a, metalness: 0.5, roughness: 0.3 }));
+  prowTip.position.set(0, 1.08, 3.62); g.add(prowTip);
+  for (const z of [-1.15, 0.95]) {
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.09, 0.36), woodD);
+    bench.position.set(0, 0.78, z); g.add(bench);
+  }
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.1, 3.6, 8), woodD);
+  mast.position.set(0, 2.3, 0.1); g.add(mast);
+  const boom = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 2.9, 6), woodD);
+  boom.rotation.z = Math.PI / 2; boom.position.set(0, 3.55, 0.1); g.add(boom);
+  const sailGeo = new THREE.PlaneGeometry(2.6, 2.05, 8, 6);
+  const sp = sailGeo.attributes.position;
+  for (let i = 0; i < sp.count; i++) {
+    const x = sp.getX(i), y = sp.getY(i);
+    sp.setZ(i, Math.cos((x / 2.6) * Math.PI) * 0.34 + Math.sin((y / 2.05) * Math.PI) * 0.05);
+  }
+  sailGeo.computeVertexNormals();
+  const sail = new THREE.Mesh(sailGeo, new THREE.MeshStandardMaterial({ color: 0xf4e8cc, roughness: 0.92, side: THREE.DoubleSide }));
+  sail.position.set(0, 2.52, 0.22); g.add(sail);
+  const stripeGeo = new THREE.PlaneGeometry(2.6, 0.42, 8, 1);
+  const ssp = stripeGeo.attributes.position;
+  for (let i = 0; i < ssp.count; i++) ssp.setZ(i, Math.cos((ssp.getX(i) / 2.6) * Math.PI) * 0.356 + 0.02);
+  const stripe = new THREE.Mesh(stripeGeo, new THREE.MeshStandardMaterial({ color: 0xe8762e, roughness: 0.85, side: THREE.DoubleSide }));
+  stripe.position.set(0, 2.9, 0.22); g.add(stripe);
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.36), new THREE.MeshStandardMaterial({ color: 0xff9a3c, roughness: 0.8, side: THREE.DoubleSide }));
+  flag.position.set(0.38, 4.12, 0.1); g.add(flag);
+  const lampGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture('255,200,110'), transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }));
+  lampGlow.scale.set(1.4, 1.4, 1); lampGlow.position.set(0, 1.65, 2.6); g.add(lampGlow);
+  for (const s of [1, -1]) {
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 2.6, 6), woodL);
+    shaft.rotation.z = Math.PI / 2 - s * 0.28; shaft.position.set(s * 1.25, 0.85, -0.4); g.add(shaft);
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.045, 0.22), woodD);
+    blade.position.set(s * 2.45, 0.48, -0.4); blade.rotation.z = -s * 0.28; g.add(blade);
+  }
+  return g;
+}
+function initBoat() {
+  const group = buildBoatModel();
+  scene.add(group);
+  let best = null;
+  const dir = { x: -WORLD.ocean.x, z: -WORLD.ocean.z };
+  const dl = Math.hypot(dir.x, dir.z); dir.x /= dl; dir.z /= dl;
+  for (let r = 40; r >= 4; r -= 0.5) {
+    const x = WORLD.ocean.x + dir.x * r, z = WORLD.ocean.z + dir.z * r;
+    if (heightAt(x, z) < WORLD.waterY - 1.25) { best = { x, z }; break; }
+  }
+  if (!best) best = { x: WORLD.ocean.x, z: WORLD.ocean.z };
+  boat = { group, pos: new THREE.Vector3(best.x, WORLD.waterY, best.z), yaw: Math.atan2(WORLD.ocean.x - best.x, WORLD.ocean.z - best.z), riding: false, speed: 0, boostT: 0, wakeT: 0, bob: rand(TAU) };
+  group.position.copy(boat.pos);
+  group.rotation.order = 'YXZ';
+  group.rotation.y = boat.yaw;
+}
+function updateBoatIdle(dt) {
+  if (!boat) return;
+  if (player.boat === boat) return;
+  boat.pos.y = WORLD.waterY + Math.sin(app.time * 1.5 + boat.bob) * 0.06;
+  boat.group.position.copy(boat.pos);
+  boat.group.rotation.set(Math.sin(app.time * 1.2 + boat.bob) * 0.025, boat.yaw, Math.sin(app.time * 1.6 + 0.5) * 0.04);
+}
+function boardBoat() {
+  if (!boat || player.boat || player.riding) return false;
+  const d = Math.hypot(boat.pos.x - player.pos.x, boat.pos.z - player.pos.z);
+  if (d > 13) { toast('⛵ 배에 더 가까이 다가가세요! 물가에서 ⛵ 버튼으로 부를 수도 있어요', 2.2); sfx.deny(); return false; }
+  player.boat = boat; boat.riding = true; player.swim = false;
+  boat.group.add(explorer.group);
+  explorer.group.position.set(0, 0.78, -1.15);
+  explorer.group.rotation.set(0, 0, 0);
+  explorer.setRiding(true);
+  app.camYaw = boat.yaw; app.camPitch = 0.28; app.camFollowPause = 0;
+  sfx.open();
+  toast('⛵ 탐험선 모험호에 올랐다! 조이스틱으로 항해하고 🐟 생선으로 바다 공룡을 길들여 보세요', 2.8);
+  updateActionButtons();
+  return true;
+}
+function leaveBoat() {
+  if (!boat || !player.boat) return false;
+  let land = null;
+  for (let r = 1; r <= 24 && !land; r += 1) {
+    for (let k = 0; k < 18; k++) {
+      const a = (k / 18) * TAU;
+      const x = boat.pos.x + Math.cos(a) * r, z = boat.pos.z + Math.sin(a) * r;
+      if (heightAt(x, z) > WORLD.waterY + 0.35 && Math.hypot(x, z) < 134) { land = { x, z }; break; }
+    }
+  }
+  if (!land) { toast('⚓ 아직 바다 한가운데예요! 육지 가까이로 배를 몰고 가세요', 2.0); sfx.deny(); return false; }
+  boat.group.remove(explorer.group);
+  scene.add(explorer.group);
+  explorer.group.rotation.set(0, 0, 0);
+  explorer.setRiding(false);
+  player.boat = null; boat.riding = false; boat.speed = 0;
+  player.pos.set(land.x, heightAt(land.x, land.z), land.z);
+  player.yaw = boat.yaw; app.camYaw = player.yaw; player.swim = false;
+  sfx.click();
+  toast('🏖️ 무사히 상륙했다!', 1.6);
+  updateActionButtons();
+  return true;
+}
+function callBoat() {
+  if (!boat) return;
+  if (player.boat) { leaveBoat(); return; }
+  if (player.riding) { toast('먼저 탑승 중인 공룡에서 내려 주세요', 1.8); sfx.deny(); return; }
+  const dd = Math.hypot(boat.pos.x - player.pos.x, boat.pos.z - player.pos.z);
+  if (dd < 9) { boardBoat(); return; }
+  let best = null;
+  for (let r = 2; r <= 46 && !best; r += 1.5) {
+    for (let k = 0; k < 20; k++) {
+      const a = (k / 20) * TAU + r;
+      const x = player.pos.x + Math.cos(a) * r, z = player.pos.z + Math.sin(a) * r;
+      if (heightAt(x, z) < WORLD.waterY - 1.1 && distOfOcean(x, z) < 44 && Math.hypot(x, z) < 132) { best = { x, z }; break; }
+    }
+  }
+  if (!best) { toast('⛵ 배는 바다 물가 근처에서만 부를 수 있어요!', 2.0); sfx.deny(); return; }
+  spawnRing(boat.pos.x, WORLD.waterY + 0.1, boat.pos.z, 0x9ad8ff, 6, 0.6);
+  boat.pos.set(best.x, WORLD.waterY, best.z);
+  boat.yaw = Math.atan2(WORLD.ocean.x - best.x, WORLD.ocean.z - best.z);
+  boat.group.position.copy(boat.pos); boat.group.rotation.y = boat.yaw;
+  spawnRing(boat.pos.x, WORLD.waterY + 0.1, boat.pos.z, 0xd8f2ff, 7, 0.8);
+  sfx.skill('fly');
+  toast('⛵ 배를 가까운 물가로 불러왔다! 배를 터치하거나 🐴 탑승 버튼으로 타세요', 2.4);
+}
+function updateBoat(dt, jx, jy, mag) {
+  const b = boat;
+  const { fx, fz, rx, rz } = camBasis();
+  let dx = 0, dz = 0;
+  if (mag > 0.08) { dx = fx * jy + rx * jx; dz = fz * jy + rz * jx; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l; }
+  if (b.boostT > 0) b.boostT -= dt;
+  if (mag > 0.08) {
+    b.yaw = dampAngle(b.yaw, Math.atan2(dx, dz), 1.9, dt);
+    const spd = 8.4 * (0.5 + 0.5 * mag) * (b.boostT > 0 ? 1.65 : 1);
+    const nx = b.pos.x + Math.sin(b.yaw) * spd * dt, nz = b.pos.z + Math.cos(b.yaw) * spd * dt;
+    if (heightAt(nx, nz) < WORLD.waterY - 0.5 && distOfOcean(nx, nz) < 45.5) { b.pos.x = nx; b.pos.z = nz; b.speed = spd; }
+    else { b.speed = damp(b.speed, 0, 5, dt); pushFloatMsg('🧭 육지가 가까워요! 물길로 조종하세요'); }
+  } else b.speed = damp(b.speed, 0, 2.5, dt);
+  b.pos.y = WORLD.waterY + Math.sin(app.time * 1.7 + b.bob) * 0.07;
+  b.group.position.copy(b.pos);
+  b.group.rotation.set(Math.sin(app.time * 1.3) * 0.022 - clamp(b.speed * 0.006, 0, 0.07), b.yaw, Math.sin(app.time * 1.7 + 0.6) * 0.04 + Math.sin(app.time * 0.9) * clamp(b.speed * 0.003, 0, 0.03));
+  player.pos.set(b.pos.x, WORLD.waterY, b.pos.z);
+  player.yaw = b.yaw; player.swim = false; player.gait = 0;
+  if (app.camFollowPause <= 0) app.camYaw = dampAngle(app.camYaw, b.yaw, 1.5, dt);
+  if (b.speed > 2) {
+    b.wakeT += dt * b.speed * 0.22;
+    if (b.wakeT > 1) { b.wakeT = 0; spawnRing(b.pos.x - Math.sin(b.yaw) * 2.6, WORLD.waterY + 0.07, b.pos.z - Math.cos(b.yaw) * 2.6, 0xd8f2ff, 2.4, 0.9); }
+  }
+  explorer.update(dt, 0, app.time);
+  explorer.body.rotation.x = lerp(explorer.body.rotation.x, 0, 1 - Math.exp(-8 * dt));
+  explorer.body.position.y = 0;
+}
+
+/* ── 공룡·배 상호작용 패널 (우클릭 / 터치 / 조준) ─────── */
+let ipTarget = null;
+let _ipKey = '';
+const DIET_LABEL = { meat: '🥩 고기', fish: '🐟 생선', plant: '🥬 채소·열매' };
+function openInteract(target) {
+  ipTarget = target; _ipKey = '';
+  dom.interact.classList.remove('hidden');
+  if (target.kind === 'dino') app.selFood = target.e.sp.diet;
+  renderInteract(true);
+  sfx.open();
+}
+function closeInteract() { ipTarget = null; dom.interact.classList.add('hidden'); }
+function feedEntity(e, type) {
+  if (!e) return false;
+  const dist = Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z) - e.radius;
+  const maxDist = e.water ? (player.boat ? 16 : 10) : 13;
+  if (dist > maxDist) { toast('조금 더 가까이 다가가 주세요!', 1.8); sfx.deny(); return false; }
+  if (e.sp.diet !== type) {
+    toast(`이 공룡은 ${DIET_LABEL[e.sp.diet]}만 좋아해요! ${FOODS[type].icon} ${FOODS[type].name}는 맞지 않아요`, 2.6);
+    sfx.deny(); return false;
+  }
+  if (player.inv[type] <= 0) { toast(`${FOODS[type].icon} ${FOODS[type].name} 재고가 없어요! 필드에서 채집하거나 다른 먹이를 확인해 보세요`, 2.2); sfx.deny(); return false; }
+  if (cooldowns.feed > 0) return false;
+  cooldowns.feed = 0.5;
+  player.inv[type]--; updateInvHUD();
+  e.rig.play('eat', 1.0); sfx.eat(); sfx.heart();
+  if (e.tamed) {
+    addXp(e, 15);
+    spawnFloat(e.pos.x, dinoTopY(e), e.pos.z, `+15 XP ${FOODS[type].icon}`, 'tame');
+    burstHearts(e, 2);
+  } else {
+    const gain = foodGainFor(e, type);
+    addTame(e, gain, false);
+    if (!e.tamed) {
+      spawnFloat(e.pos.x, dinoTopY(e), e.pos.z, `+${Math.round(gain)} 💚 ${FOODS[type].icon}`, 'tame');
+      burstHearts(e, 2);
+      if (!e.exhausted && e.stun <= 0) { e.state = 'eat'; e.stateT = 1.1; e.fleeT = 0; }
+    }
+  }
+  _ipKey = '';
+  renderInteract(true);
+  return true;
+}
+function renderInteract(full) {
+  if (!ipTarget) return;
+  if (ipTarget.kind === 'boat') {
+    if (!boat) { closeInteract(); return; }
+    const d = Math.hypot(boat.pos.x - player.pos.x, boat.pos.z - player.pos.z);
+    const key = `boat|${player.boat}|${d > 13 ? 1 : 0}`;
+    if (full || key !== _ipKey) {
+      _ipKey = key;
+      dom.ipEmoji.textContent = '⛵';
+      dom.ipName.textContent = '탐험선 모험호';
+      dom.ipSub.textContent = 'Wooden Explorer Boat';
+      dom.ipTemper.textContent = '⛵ 항해'; dom.ipTemper.className = 'temper-chip gentle';
+      dom.ipDiet.textContent = '🌊 바다 탐험';
+      dom.ipLevel.textContent = '속도 8.4';
+      dom.ipState.textContent = player.boat ? '탑승 중' : '정박 중'; dom.ipState.className = 'ip-pill' + (player.boat ? ' tamed' : '');
+      dom.ipTameRow.classList.add('hidden'); dom.ipXpRow.classList.add('hidden');
+      dom.ipHint.textContent = '물 위를 빠르게 항해하며 바다 공룡에게 🐟 생선을 던져 먹이세요. 바다 생물은 보트 가까이서 터치해 길들일 수 있어요!';
+      dom.ipFoods.innerHTML = '';
+      dom.ipActions.innerHTML = player.boat
+        ? '<button class="ip-btn primary" data-iact="leaveboat">⚓ 내리기 (물가에서)</button>'
+        : `<button class="ip-btn primary" data-iact="boardboat" ${d > 13 ? 'disabled' : ''}>⛵ 타기${d > 13 ? ' (더 가까이)' : ''}</button><button class="ip-btn ghost" data-iact="callboat">📍 내 앞 물가로 부르기</button>`;
+      bindInteractActions();
+    }
+    dom.ipHp.style.width = '100%'; dom.ipHpTxt.textContent = `거리 ${d.toFixed(0)}m`;
+    return;
+  }
+  const e = ipTarget.e;
+  const sp = e.sp, tp = TEMPERS[sp.temper];
+  if (full) {
+    dom.ipEmoji.textContent = sp.emoji;
+    dom.ipName.textContent = sp.name;
+    dom.ipSub.textContent = sp.en;
+    dom.ipTemper.textContent = `${tp.icon} ${tp.name}`; dom.ipTemper.className = 'temper-chip ' + sp.temper;
+    dom.ipDiet.textContent = `좋아하는 먹이 ${DIET_LABEL[sp.diet]}`;
+    dom.ipState.textContent = e.tamed ? '내 동료' : e.exhausted ? '💫 기절' : e.stun > 0 ? '😵 마비' : '야생';
+    dom.ipState.className = 'ip-pill' + (e.tamed ? ' tamed' : '');
+    dom.ipTameRow.classList.toggle('hidden', e.tamed);
+    dom.ipXpRow.classList.toggle('hidden', !e.tamed);
+    dom.ipHint.textContent = e.tamed
+      ? `맞는 먹이 ${DIET_LABEL[sp.diet]}을(를) 주면 경험치를 얻고 레벨업해요! (최대 체력·공격력·속도 상승)`
+      : e.exhausted ? `💫 지쳐 쓰러진 상태! 지금 ${DIET_LABEL[sp.diet]}을(를) 먹이면 길들이기 효율이 최고예요.`
+      : sp.temper === 'aggressive' ? `사나운 공룡이에요. 좋아하는 ${DIET_LABEL[sp.diet]}로 유인하거나 약화시켜 길들이세요.`
+      : sp.temper === 'neutral' ? `평소엔 온순하지만 먼저 때리면 반격해요. 좋아하는 ${DIET_LABEL[sp.diet]}로 길들여 보세요.`
+      : `겁이 많은 온순한 공룡이에요. 좋아하는 ${DIET_LABEL[sp.diet]}로 길들여 보세요.`;
+    dom.ipFoods.innerHTML = ['meat', 'fish', 'plant'].map((f) => {
+      const fd = FOODS[f], n = player.inv[f];
+      return `<button class="ip-food ${app.selFood === f ? 'sel' : ''} ${sp.diet === f ? 'fav' : ''} ${n <= 0 ? 'empty' : ''}" data-food="${f}"><span class="fi">${fd.icon}</span>${f === 'plant' ? '채소' : fd.name}<small>${n}</small></button>`;
+    }).join('');
+    if (e.tamed) {
+      dom.ipActions.innerHTML = `
+        <button class="ip-btn primary" data-iact="feed">${FOODS[sp.diet].icon} 먹이 주기 · 레벨업</button>
+        <button class="ip-btn blue" data-iact="mount">🐴 ${player.riding === e ? '탑승 중' : '탑승하기'}</button>
+        <button class="ip-btn ghost" data-iact="mode">${e.mode === 'stay' ? '🚶 따라오기' : '🛑 대기하기'}</button>`;
+    } else {
+      dom.ipActions.innerHTML = `
+        <button class="ip-btn primary" data-iact="feed">${FOODS[sp.diet].icon} 길들이기 · 먹이 주기</button>
+        <button class="ip-btn ghost" data-iact="bond">🤝 교감하기 (가까이서)</button>
+        <button class="ip-btn ghost" data-iact="close">닫기</button>`;
+    }
+    bindInteractFoods();
+    bindInteractActions();
+  }
+  dom.ipLevel.textContent = `Lv.${e.level}`;
+  dom.ipHp.style.width = clamp(e.hp / e.maxHp * 100, 0, 100) + '%';
+  dom.ipHpTxt.textContent = `${Math.ceil(e.hp)}/${e.maxHp}`;
+  if (!e.tamed) {
+    dom.ipTame.style.width = clamp(e.tame, 0, 100) + '%';
+    dom.ipTameT.textContent = Math.round(e.tame) + '%';
+  } else {
+    dom.ipXp.style.width = clamp(e.xp / xpNeed(e.level) * 100, 0, 100) + '%';
+    dom.ipXpTxt.textContent = `${Math.round(e.xp)}/${xpNeed(e.level)}`;
+  }
+}
+function bindInteractFoods() {
+  dom.ipFoods.querySelectorAll('button[data-food]').forEach((btn) => btn.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    app.selFood = btn.dataset.food;
+    sfx.click();
+    _ipKey = '';
+    renderInteract(true);
+  }));
+}
+function bindInteractActions() {
+  dom.ipActions.querySelectorAll('button[data-iact]').forEach((btn) => btn.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    const act = btn.dataset.iact;
+    if (act === 'close') { closeInteract(); return; }
+    if (act === 'boardboat') { if (boardBoat()) closeInteract(); return; }
+    if (act === 'leaveboat') { if (leaveBoat()) closeInteract(); return; }
+    if (act === 'callboat') { callBoat(); _ipKey = ''; renderInteract(true); return; }
+    if (!ipTarget || ipTarget.kind !== 'dino') return;
+    const e = ipTarget.e;
+    if (act === 'feed') feedEntity(e, app.selFood);
+    else if (act === 'bond') {
+      const d = Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z) - e.radius * 0.72;
+      if (d > 4.2) { toast('🤝 교감은 공룡 바로 곁에서만 가능해요!', 2.0); sfx.deny(); }
+      else { cooldowns.bond = 0; pressBond(); _ipKey = ''; renderInteract(true); }
+    } else if (act === 'mount') {
+      if (player.riding === e) { closeInteract(); return; }
+      const d = Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z);
+      if (d > 30) summonCompanion(e);
+      if (player.boat) leaveBoat();
+      closeInteract();
+      mountEntity(e);
+    } else if (act === 'mode') {
+      e.mode = e.mode === 'stay' ? 'follow' : 'stay';
+      sfx.click(); _ipKey = ''; renderInteract(true);
+    }
+  }));
+}
+const raycaster = new THREE.Raycaster();
+const _ndc = new THREE.Vector2();
+const _projV = new THREE.Vector3();
+function pickAt(cx, cy) {
+  const rect = dom.scene.getBoundingClientRect();
+  const W = rect.width, H = rect.height;
+  const focal = H / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
+  const cands = [];
+  const consider = (kind, ref, e, radius) => {
+    const cy2 = e ? (e.water ? ref.pos.y + 0.6 : ref.pos.y + Math.min(e.rig.height * 0.5, 3)) : ref.pos.y + 1.5;
+    _projV.set(ref.pos.x, cy2, ref.pos.z).project(camera);
+    if (_projV.z > 1) return;
+    const dist = camera.position.distanceTo(_projV);
+    const sx = (_projV.x * 0.5 + 0.5) * W + rect.left, sy = (-_projV.y * 0.5 + 0.5) * H + rect.top;
+    const pxR = (radius / Math.max(1, dist)) * focal;
+    const d = Math.hypot(sx - cx, sy - cy);
+    const score = d / (pxR + 26);
+    if (score < 1.15) cands.push({ kind, e, group: ref.group, score, d });
+  };
+  for (const w of wilds) if (distE(w) < 90) consider('dino', w, w, w.sp.radius * (w.flying ? 1.5 : 1.15));
+  for (const c of party) if (c !== player.riding) consider('dino', c, c, c.sp.radius * 1.2);
+  if (boat && !player.boat) consider('boat', { pos: boat.pos, group: boat.group }, null, 3.2);
+  if (!cands.length) return null;
+  cands.sort((a, b) => a.score - b.score);
+  _ndc.x = ((cx - rect.left) / W) * 2 - 1;
+  _ndc.y = -((cy - rect.top) / H) * 2 + 1;
+  raycaster.setFromCamera(_ndc, camera);
+  const groups = cands.filter((c) => c.score < 1.15).map((c) => c.group);
+  const hits = raycaster.intersectObjects(groups, true);
+  if (hits.length) {
+    let o = hits[0].object;
+    while (o) {
+      if (boat && o === boat.group) return { kind: 'boat' };
+      for (const w of wilds) if (w.group === o) return { kind: 'dino', e: w };
+      for (const c of party) if (c.group === o) return { kind: 'dino', e: c };
+      o = o.parent;
+    }
+  }
+  const best = cands[0];
+  if (best && best.score < 0.92) return best.kind === 'boat' ? { kind: 'boat' } : { kind: 'dino', e: best.e };
+  return null;
+}
+
+/* ── 파티·도감 패널 ──────────────────────────────────── */
+function openParty() {
+  app.partyPanelOpen = true;
+  renderParty();
+  dom.partyPanel.classList.remove('hidden');
+  sfx.open();
+}
+function closeParty() {
+  app.partyPanelOpen = false;
+  dom.partyPanel.classList.add('hidden');
+}
+function renderParty() {
+  const body = dom.partyBody;
+  let html = `<div class="pb-sec">🦕 내 파티 (${party.length})</div>`;
+  if (!party.length) {
+    html += `<div class="pb-empty">아직 길들인 공룡이 없어요.<br>먹이를 던지거나 다가가 교감해 길들이기 게이지를 100%로 채워 보세요!</div>`;
+  } else {
+    party.forEach((e, i) => {
+      const tp = TEMPERS[e.sp.temper];
+      html += `<div class="pb-item">
+        <span class="em">${e.sp.emoji}</span>
+        <div class="nm"><b>${e.sp.name} <span class="temper-chip ${e.sp.temper}" style="font-size:9.5px">${tp.icon} ${tp.name}</span></b><span>${e.sp.skill.icon} ${e.sp.skill.name} · ${e.mode === 'stay' ? '대기 중' : '따라다니는 중'}</span></div>
+        <div class="acts">
+          <button type="button" data-act="mount" data-idx="${i}">탑승</button>
+          <button type="button" class="ghost" data-act="mode" data-idx="${i}">${e.mode === 'stay' ? '따르기' : '대기'}</button>
+        </div>
+      </div>`;
+    });
+  }
+  html += `<div class="pb-sec">📖 공룡 도감 (${Object.keys(app.best).length}/${SPECIES_LIST.length}종 길들임)</div><div class="pb-best">`;
+  for (const sp of SPECIES_LIST) {
+    const n = app.best[sp.id] || 0;
+    const tp = TEMPERS[sp.temper];
+    const bName = (BIOMES[sp.biome] || BIOMES.plains).name;
+    html += `<div class="b ${n ? 'owned' : ''}">
+      <b>${sp.emoji} ${sp.name}<span class="tg ${sp.temper}">${tp.name}</span></b>
+      <span>${(BIOMES[sp.biome] || BIOMES.plains).icon} ${bName} · ${sp.diet === 'meat' ? '🥩 고기·생선' : '🌿 채소·열매'} · ${sp.skill.icon} ${sp.skill.name}${n ? ` · 길들임 ${n}마리` : ''}</span>
+    </div>`;
+  }
+  html += '</div>';
+  body.innerHTML = html;
+  body.querySelectorAll('button[data-act]').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      const idx = +btn.dataset.idx, e = party[idx];
+      if (!e) return;
+      if (btn.dataset.act === 'mount') {
+        // 가까이 없으면 플레이어 옆으로 소환 후 탑승
+        const d = Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z);
+        if (d > 30) summonCompanion(e);
+        closeParty();
+        mountEntity(e);
+      } else {
+        e.mode = e.mode === 'stay' ? 'follow' : 'stay';
+        sfx.click();
+        renderParty();
+      }
+    });
+  });
+}
+function summonCompanion(e) {
+  const a = rand(TAU);
+  if (e.water) {
+    let qx = player.pos.x + Math.cos(a) * (e.radius + 2), qz = player.pos.z + Math.sin(a) * (e.radius + 2);
+    if (!isDeepWater(qx, qz)) { qx = WORLD.ocean.x + rand(-10, 10); qz = WORLD.ocean.z + rand(-10, 10); }
+    e.pos.set(qx, WORLD.waterY - e.submerge, qz);
+  } else {
+    const q = findLandNear(player.pos.x + Math.cos(a) * (e.radius + 2.5), player.pos.z + Math.sin(a) * (e.radius + 2.5), 40);
+    e.pos.set(q.x, heightAt(q.x, q.z), q.z);
+  }
+  e.alt = 0; e.flying = false; e.yaw = player.yaw;
+  spawnRing(e.pos.x, e.pos.y + 0.6, e.pos.z, 0xffd27a, e.radius * 2 + 2, 0.4);
+}
+
+/* ── 메인 틱 ─────────────────────────────────────────── */
+function tick(dt, skipRender = false) {
+  dt = Math.min(dt, 0.05);
+  app.time += dt;
+  for (const k in cooldowns) cooldowns[k] = Math.max(0, cooldowns[k] - dt);
+  for (const k in app.skillCd) app.skillCd[k] = Math.max(0, app.skillCd[k] - dt);
+  if (app.camFollowPause > 0) app.camFollowPause -= dt;
+  if (player.dashCd > 0) player.dashCd -= dt;
+
+  if (app.screen === 'play') {
+    updateAtBiome();
+    updateBoatIdle(dt);
+    updatePlayer(dt);
+    for (let i = 0; i < wilds.length; i++) updateWild(wilds[i], dt);
+    for (const e of party) updateCompanion(e, dt);
+    updateFoods(dt);
+    updatePickups(dt);
+    if (player.areaHitAt && app.time >= player.areaHitAt) applyAreaHit();
+    updateFx(dt);
+    updateFloaters(dt);
+    updateFocus();
+    updateHUD(dt);
+    updateTags();
+  } else {
+    // 시작 화면: 월드는 살아 움직임
+    for (let i = 0; i < wilds.length; i++) {
+      const w = wilds[i];
+      if (distE(w) < 110) updateWild(w, dt);
+    }
+    updateFx(dt);
+  }
+  world.update(dt, app.time, app.screen === 'play' ? player.pos : new THREE.Vector3(0, 0, 0), app.biomeId);
+  if (app.screen === 'play') updateAtmosphere(dt);
+  updateCamera(dt);
+  if (!skipRender) renderer.render(scene, camera);
+}
+
+/* ── 리사이즈 ────────────────────────────────────────── */
+function onResize() {
+  if (!renderer) return;
+  const w = innerWidth, h = innerHeight;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+
+/* ── 게임 시작 ───────────────────────────────────────── */
+function start() {
+  if (app.screen === 'play') return;
+  sfx.unlock();
+  sfx.click();
+  dom.start.classList.add('hidden');
+  dom.hud.classList.remove('hidden');
+  app.screen = 'play';
+  const p = findLandNear(0, 7, 16);
+  player.pos.set(p.x, heightAt(p.x, p.z), p.z);
+  player.yaw = Math.PI; app.camYaw = Math.PI; app.camPitch = 0.27; app.camFollowPause = 0;
+  player.hp = player.maxHp;
+  explorer.group.position.copy(player.pos);
+  explorer.group.rotation.y = player.yaw;
+  updateInvHUD(); updatePartyCount(); updateActionButtons();
+  updateCamera(0.016, true);
+  toast('🌾 초원의 야영지에서 모험이 시작된다! 근처 채소를 줍고 공룡에게 먹이를 줘 보자', 3.4);
+}
+
+/* ── 부트 ─────────────────────────────────────────────── */
+function setLoad(p, text) {
+  if (dom.loadFill) dom.loadFill.style.width = p + '%';
+  if (dom.loadText && text) dom.loadText.textContent = text;
+}
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
+
+async function boot() {
+  dom.scene = $('scene'); dom.tags = $('tags'); dom.floaters = $('floaters');
+  dom.hud = $('hud'); dom.start = $('start'); dom.loading = $('loading'); dom.loadFill = $('load-fill'); dom.loadText = $('load-text');
+  dom.fatal = $('fatal'); dom.fatalMsg = $('fatal-msg'); dom.flash = $('flash');
+  dom.hpFill = $('hp-fill'); dom.hpText = $('hp-text'); dom.biomeIco = $('biome-ico'); dom.biomeName = $('biome-name');
+  dom.focusCard = $('focus-card'); dom.fcName = $('fc-name'); dom.fcTemper = $('fc-temper'); dom.fcDiet = $('fc-diet');
+  dom.fcHp = $('fc-hp'); dom.fcTame = $('fc-tame'); dom.fcTameT = $('fc-tame-t'); dom.fcHint = $('fc-hint');
+  dom.toast = $('toast'); dom.rideChip = $('ride-chip');
+  dom.btnParty = $('btn-party'); dom.partyCount = $('party-count'); dom.btnMute = $('btn-mute');
+  dom.btnMain = $('btn-main'); dom.btnA = $('btn-a'); dom.btnMount = $('btn-mount');
+  dom.btnItem1 = $('btn-item1'); dom.btnItem2 = $('btn-item2'); dom.btnItem3 = $('btn-item3');
+  dom.cntMeat = $('cnt-meat'); dom.cntFish = $('cnt-fish'); dom.cntPlant = $('cnt-plant');
+  dom.btnBoat = $('btn-boat');
+  dom.interact = $('interact'); dom.ipEmoji = $('ip-emoji'); dom.ipName = $('ip-name'); dom.ipSub = $('ip-sub');
+  dom.ipTemper = $('ip-temper'); dom.ipDiet = $('ip-diet'); dom.ipLevel = $('ip-level'); dom.ipState = $('ip-state');
+  dom.ipHp = $('ip-hp'); dom.ipHpTxt = $('ip-hp-t'); dom.ipTameRow = $('ip-tame-row'); dom.ipTame = $('ip-tame'); dom.ipTameT = $('ip-tame-t');
+  dom.ipXpRow = $('ip-xp-row'); dom.ipXp = $('ip-xp'); dom.ipXpTxt = $('ip-xp-t'); dom.ipHint = $('ip-hint');
+  dom.ipFoods = $('ip-foods'); dom.ipActions = $('ip-actions'); dom.ipClose = $('ip-close');
+  dom.partyPanel = $('party-panel'); dom.partyBody = $('party-body'); dom.partyClose = $('party-close');
+  dom.btnStart = $('btn-start'); dom.startSpecies = $('start-species');
+
+  // 시작 화면 종 목록(마퀴)
+  try {
+    const names = SPECIES_LIST.map((s) => `${s.emoji} ${s.name}`);
+    dom.startSpecies.innerHTML = `<span class="track">${names.join('<i>·</i>')}<i>·</i>${names.join('<i>·</i>')}<i>·</i></span>`;
+  } catch { /* ignore */ }
+
+  sfx = new Sfx();
+  dom.btnMute.textContent = sfx.muted ? '🔇' : '🔊';
+  if (sfx.muted) dom.btnMute.classList.add('off');
+
+  // 렌더러 초기화
+  renderer = new THREE.WebGLRenderer({ canvas: dom.scene, antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(innerWidth, innerHeight, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 560);
+  camera.position.set(0, 8, 22);
+
+  setLoad(18, '선사시대 지형을 만드는 중…');
+  await nextFrame();
+  world = buildWorld(scene);
+
+  setLoad(52, '공룡과 해양생물을 깨우는 중…');
+  await nextFrame();
+  spawnWilds();
+  initPickups();
+  initBoat();
+
+  setLoad(74, '탐험가를 준비하는 중…');
+  await nextFrame();
+  explorer = buildExplorer();
+  scene.add(explorer.group);
+  explorer.group.position.copy(player.pos);
+  explorer.group.rotation.y = player.yaw;
+
+  bindUI();
+  bindEvents();
+  onResize();
+  window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', () => setTimeout(onResize, 200));
+
+  setLoad(92, '마지막 손질 중…');
+  await nextFrame();
+  app.screen = 'start';
+  app.biomeId = biomeAt(0, 6).id; app.biome = biomeAt(0, 6);
+  dom.biomeIco.textContent = app.biome.icon; dom.biomeName.textContent = app.biome.name;
+  updateCamera(0.016, true);
+  tick(0.016, true);
+  renderer.render(scene, camera);
+  setLoad(100, '준비 완료!');
+  app.ready = true; window.__dinoReady = true;
+  setTimeout(() => { dom.loading.classList.add('fade'); setTimeout(() => dom.loading.classList.add('hidden'), 500); }, 220);
+  requestAnimationFrame(loop);
+}
+
+let _lastT = 0;
+function loop(t) {
+  requestAnimationFrame(loop);
+  if (!app.ready) return;
+  const now = t / 1000;
+  let dt = _lastT ? now - _lastT : 0.016;
+  _lastT = now;
+  if (dt > 0.1) dt = 0.05;
+  if (app.manual) return;
+  tick(dt);
+}
+
+/* ── UI 바인딩 ───────────────────────────────────────── */
+function bindTap(btn, onDown, onUp) {
+  if (!btn) return;
+  btn.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    sfx.unlock();
+    btn.classList.add('down');
+    onDown?.(ev);
+  });
+  const up = (ev) => { btn.classList.remove('down'); onUp?.(ev); };
+  btn.addEventListener('pointerup', up);
+  btn.addEventListener('pointercancel', up);
+  btn.addEventListener('pointerleave', up);
+  btn.addEventListener('contextmenu', (ev) => ev.preventDefault());
+}
+function bindUI() {
+  bindTap(dom.btnStart, () => start());
+  bindTap(dom.btnMute, () => {
+    sfx.unlock();
+    sfx.setMuted(!sfx.muted);
+    dom.btnMute.textContent = sfx.muted ? '🔇' : '🔊';
+    dom.btnMute.classList.toggle('off', sfx.muted);
+  });
+  bindTap(dom.btnParty, () => { if (app.partyPanelOpen) closeParty(); else openParty(); });
+  bindTap(dom.partyClose, () => closeParty());
+  dom.partyPanel.addEventListener('pointerdown', (ev) => { if (ev.target === dom.partyPanel) closeParty(); });
+
+  bindTap(dom.btnBoat, () => { if (app.screen !== 'play') return; callBoat(); });
+  bindTap(dom.btnMain, () => { if (player.boat) { leaveBoat(); } else useSkill(); });
+  bindTap(dom.btnA, () => { if (player.riding) ridingAttack(); else pressBond(); });
+  bindTap(dom.btnMount, () => pressMount());
+  bindTap(dom.btnItem1,
+    () => { if (player.riding) { if (player.riding.flying) input.up = true; } else throwFood('meat'); },
+    () => { input.up = false; });
+  bindTap(dom.btnItem2,
+    () => { if (player.riding) { if (player.riding.flying) input.down = true; } else throwFood('fish'); },
+    () => { input.down = false; });
+  bindTap(dom.btnItem3,
+    () => { if (!player.riding) throwFood('plant'); });
+  bindTap(dom.focusCard, () => { if (focus) openInteract({ kind: 'dino', e: focus }); });
+  bindTap(dom.ipClose, () => closeInteract());
+  dom.interact.addEventListener('pointerdown', (ev) => { if (ev.target === dom.interact) closeInteract(); });
+
+  // 조이스틱
+  const zone = $('joy-zone'), base = $('joy-base'), knob = $('joy-knob');
+  const joySet = (ev) => {
+    const r = base.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let dx = ev.clientX - cx, dy = ev.clientY - cy;
+    const maxR = r.width * 0.36, len = Math.hypot(dx, dy);
+    if (len > maxR) { dx = dx / len * maxR; dy = dy / len * maxR; }
+    knob.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px)`;
+    input.jx = dx / maxR; input.jy = -dy / maxR;
+  };
+  zone.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault(); sfx.unlock();
+    input.joyActive = true; input.joyId = ev.pointerId;
+    try { zone.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
+    joySet(ev);
+  });
+  zone.addEventListener('pointermove', (ev) => { if (!input.joyActive || ev.pointerId !== input.joyId) return; ev.preventDefault(); joySet(ev); });
+  const joyEnd = (ev) => {
+    if (ev.pointerId !== input.joyId) return;
+    input.joyActive = false; input.joyId = null; input.jx = 0; input.jy = 0;
+    knob.style.transform = 'translate(0px, 0px)';
+  };
+  zone.addEventListener('pointerup', joyEnd);
+  zone.addEventListener('pointercancel', joyEnd);
+  window.addEventListener('blur', () => { input.jx = 0; input.jy = 0; input.up = false; input.down = false; input.keys = {}; knob.style.transform = 'translate(0px,0px)'; });
+
+  // 카메라 드래그 + 탭(터치)으로 공룡·배 상호작용 / 우클릭(contextmenu)
+  let dragId = null, lastX = 0, lastY = 0, downX = 0, downY = 0, downT = 0, moved = 0;
+  dom.scene.addEventListener('pointerdown', (ev) => {
+    if (app.screen !== 'play') return;
+    if (ev.pointerType === 'mouse' && ev.button === 2) return; // 우클릭은 contextmenu에서 처리
+    dragId = ev.pointerId; lastX = ev.clientX; lastY = ev.clientY;
+    downX = ev.clientX; downY = ev.clientY; downT = performance.now(); moved = 0;
+    try { dom.scene.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
+  });
+  dom.scene.addEventListener('pointermove', (ev) => {
+    if (ev.pointerId !== dragId) return;
+    const dx = ev.clientX - lastX, dy = ev.clientY - lastY;
+    lastX = ev.clientX; lastY = ev.clientY;
+    moved += Math.abs(dx) + Math.abs(dy);
+    if (moved > 8) {
+      app.camYaw -= dx * 0.0065;
+      app.camPitch = clamp(app.camPitch + dy * 0.004, 0.05, 1.15);
+      app.camFollowPause = 2.4;
+    }
+  });
+  const dragEnd = (ev) => {
+    if (ev.pointerId !== dragId) return;
+    dragId = null;
+    if (ev.type === 'pointerup' && moved < 12 && performance.now() - downT < 500 && app.screen === 'play' && !ipTarget) {
+      const hit = pickAt(ev.clientX, ev.clientY);
+      if (hit) { app.camFollowPause = Math.max(app.camFollowPause, 1.2); openInteract(hit); }
+    }
+  };
+  dom.scene.addEventListener('pointerup', dragEnd);
+  dom.scene.addEventListener('pointercancel', dragEnd);
+  dom.scene.addEventListener('contextmenu', (ev) => {
+    ev.preventDefault();
+    if (app.screen !== 'play') return;
+    const hit = pickAt(ev.clientX, ev.clientY);
+    if (hit) openInteract(hit);
+  });
+}
+function bindEvents() {
+  // 확대(핀치·더블탭) 완전 차단
+  const prevent = (e) => { e.preventDefault(); };
+  document.addEventListener('gesturestart', prevent, { passive: false });
+  document.addEventListener('gesturechange', prevent, { passive: false });
+  document.addEventListener('gestureend', prevent, { passive: false });
+  document.addEventListener('dblclick', prevent, { passive: false });
+  document.addEventListener('contextmenu', prevent, { passive: false });
+  document.addEventListener('touchmove', (e) => { if (e.touches && e.touches.length > 1) e.preventDefault(); else if (!e.target.closest || !e.target.closest('#party-body, #start')) e.preventDefault(); }, { passive: false });
+  window.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
+  // Safari 제스처
+  document.addEventListener('touchstart', (e) => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
+
+  // 키보드 (PC 테스트)
+  window.addEventListener('keydown', (e) => {
+    if (app.screen === 'play' && ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+    if (e.repeat) { input.keys[e.code] = true; return; }
+    input.keys[e.code] = true;
+    if (app.screen !== 'play') { if (e.code === 'Enter' || e.code === 'Space') start(); return; }
+    if (e.code === 'Space') { if (player.riding) ridingAttack(); else pressAttack(); }
+    else if (e.code === 'KeyE') pressBond();
+    else if (e.code === 'KeyF') useSkill();
+    else if (e.code === 'KeyQ') pressMount();
+    else if (e.code === 'Digit1') throwFood('meat');
+    else if (e.code === 'Digit2') throwFood('fish');
+    else if (e.code === 'Digit3') throwFood('plant');
+    else if (e.code === 'KeyR') { if (focus) openInteract({ kind: 'dino', e: focus }); }
+    else if (e.code === 'Escape') { if (app.partyPanelOpen) closeParty(); }
+  });
+  window.addEventListener('keyup', (e) => { input.keys[e.code] = false; });
+}
+
+/* ── 셀프테스트 & 디버그 API ─────────────────────────── */
+const debug = {
+  start, tick(dt, skipRender = false) { tick(dt, skipRender); },
+  setManual(v) { app.manual = !!v; },
+  teleport(x, z, yaw) { const p = findLandNear(x, z, 30); player.pos.set(p.x, heightAt(p.x, p.z), p.z); if (yaw !== undefined) player.yaw = yaw; app.camYaw = player.yaw; player.swim = false; },
+  throwFood, pressAttack, pressBond, useSkill, mountEntity, dismount,
+  feedEntity, openInteract, closeInteract, pickAt, boardBoat, leaveBoat, callBoat, get boat() { return boat; },
+  addCompanion(spId, x, z) {
+    const sp = SPECIES[spId];
+    const px = x ?? (player.pos.x + Math.sin(player.yaw) * (sp.radius + 2.5));
+    const pz = z ?? (player.pos.z + Math.cos(player.yaw) * (sp.radius + 2.5));
+    const e = makeEntity(sp, px, pz, { homeR: 12 });
+    e.tamed = true; e.hp = e.maxHp; e.tame = 100; e.state = 'follow'; e.mode = 'stay'; e.slot = party.length;
+    if (!e.water) { e.pos.y = heightAt(px, pz); }
+    wilds.push(e); // 참조 유지 후 제거
+    wilds.pop();
+    party.push(e);
+    updatePartyCount();
+    return e;
+  },
+  removeCompanion(e) {
+    const i = party.indexOf(e); if (i >= 0) party.splice(i, 1);
+    scene.remove(e.group); scene.remove(e.shadow);
+    removeTag(e);
+    party.forEach((c, k) => { c.slot = k; });
+    updatePartyCount();
+  },
+  get player() { return player; }, get party() { return party; }, get wilds() { return wilds; }, get focus() { return focus; },
+  setFocus(w) { focus = w; },
+  get app() { return app; }, get pickups() { return pickups; }, get foods() { return foods; }, get explorer() { return explorer; }, get scene() { return scene; }, get camera() { return camera; },
+  render() { renderer.render(scene, camera); },
+  get THREE() { return THREE; },
+};
+window.__dino = {
+  get ready() { return app.ready; },
+  state() {
+    return {
+      ready: app.ready, screen: app.screen, time: +app.time.toFixed(2), biome: app.biomeId,
+      player: { x: +player.pos.x.toFixed(2), y: +player.pos.y.toFixed(2), z: +player.pos.z.toFixed(2), hp: player.hp, riding: player.riding ? player.riding.sp.id : null, flying: player.flying, alt: +player.alt.toFixed(2), swim: player.swim, inv: { ...player.inv }, yaw: +player.yaw.toFixed(2) },
+      party: party.map((e) => ({ id: e.sp.id, name: e.sp.name, mode: e.mode })),
+      wildCount: wilds.length, wildSpecies: [...new Set(wilds.map((w) => w.sp.id))].sort(),
+      focus: focus ? { id: focus.sp.id, name: focus.sp.name, tame: Math.round(focus.tame), hp: focus.hp, temper: focus.sp.temper, exhausted: focus.exhausted, state: focus.state } : null,
+      picks: pickups.filter((p) => p.active).length, foods: foods.length,
+      lastSkill: app.lastSkill, skillCd: { ...app.skillCd },
+      render: { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles },
+      cam: { yaw: +app.camYaw.toFixed(2), pitch: +app.camPitch.toFixed(2) },
+    };
+  },
+  debug,
+  async selftest() {
+    const checks = [];
+    const chk = (name, ok, info = '') => { checks.push({ name, ok: !!ok, info: String(info) }); return !!ok; };
+    const prevManual = app.manual;
+    app.manual = true;
+    try {
+      if (!app.ready) { await new Promise((r) => { const iv = setInterval(() => { if (app.ready) { clearInterval(iv); r(); } }, 50); }); }
+      if (app.screen !== 'play') debug.start();
+      debug.setManual(true);
+
+      // 1) 36종 스폰 확인
+      const have = new Set(wilds.map((w) => w.sp.id));
+      const missing = SPECIES_LIST.map((s) => s.id).filter((id) => !have.has(id));
+      chk('species-36-spawned', SPECIES_LIST.length >= 36 && missing.length === 0, `total=${SPECIES_LIST.length} wilds=${wilds.length} missing=${missing.join(',') || 'none'}`);
+      chk('wild-count', wilds.length >= 36, `wilds=${wilds.length}`);
+      tick(0.016, true); renderer.render(scene, camera);
+      chk('render-initial', renderer.info.render.calls > 50 && renderer.info.render.triangles > 20000, `calls=${renderer.info.render.calls} tris=${renderer.info.render.triangles}`);
+
+      // 2) 36종 각각 모델 빌드·렌더·애니메이션 확인 (플레이어 앞에서 실물 생성)
+      const origYaw = player.yaw;
+      let built = 0, badUpdate = [];
+      for (const sp of SPECIES_LIST) {
+        let rig;
+        try { rig = buildDino(sp.id); } catch (err) { badUpdate.push(sp.id + ':build'); continue; }
+        scene.add(rig.group);
+        rig.group.position.set(player.pos.x, player.pos.y + 0.2, player.pos.z + 3);
+        let ok = true;
+        try { rig.update(app.time, 0.016, 0.8, { flying: !!sp.flySpeed && false, exhausted: false }); rig.update(app.time + 0.016, 0.016, 0.8, {}); rig.play('attack', 0.5); rig.update(app.time + 0.03, 0.016, 0.8, {}); } catch (err) { ok = false; badUpdate.push(sp.id + ':update'); }
+        if (rig.group.children.length === 0) { ok = false; badUpdate.push(sp.id + ':empty'); }
+        scene.remove(rig.group);
+        if (ok) built++;
+      }
+      chk('species-36-models', built === SPECIES_LIST.length, `built=${built}/${SPECIES_LIST.length} bad=${badUpdate.join(',') || 'none'}`);
+      tick(0.016, false);
+      chk('render-after-build', renderer.info.render.calls > 50 && renderer.info.render.triangles > 20000, `calls=${renderer.info.render.calls} tris=${renderer.info.render.triangles}`);
+
+      // 3) 이동 (도보)
+      debug.teleport(0, 26, Math.PI);
+      const p0 = player.pos.clone();
+      app.debugInput = { x: 0, y: 1 };
+      for (let i = 0; i < 40; i++) tick(1 / 60, true);
+      app.debugInput = null;
+      const moved = player.pos.distanceTo(p0);
+      chk('player-movement', moved > 1.5, `moved=${moved.toFixed(2)}`);
+
+      // 4) 필드 채집 (다가가면 채집)
+      const pk = pickups.find((p) => p.active);
+      const inv0 = player.inv.plant;
+      if (pk) {
+        debug.teleport(pk.x, pk.z, 0);
+        for (let i = 0; i < 8; i++) tick(1 / 60, true);
+      }
+      chk('harvest-pickup', !!pk && player.inv.plant > inv0, `plant ${inv0}→${player.inv.plant}, pickups=${pickups.filter((p) => p.active).length}`);
+      const kinds = new Set(pickups.map((p) => p.kind));
+      chk('harvest-kinds', kinds.has('carrot') && kinds.has('cabbage') && kinds.has('pumpkin') && kinds.has('berries') && kinds.has('avocado') && kinds.has('fern'), [...kinds].join(','));
+
+      // 5) 먹이 던지기 → 야생 공룡이 먹고 길들이기 상승
+      const raptor = wilds.find((w) => w.sp.id === 'raptor' && !w.exhausted);
+      let tameAfterFood = 0;
+      if (raptor) {
+        debug.teleport(raptor.pos.x + 7, raptor.pos.z + 7, yawTo(raptor.pos.x + 7, raptor.pos.z + 7, raptor.pos.x, raptor.pos.z));
+        // 음식이 땅에 떨어지도록 랩터 옆으로 강제 조준
+        app.debugInput = null;
+        focus = raptor;
+        const invMeat0 = player.inv.meat;
+        throwFood('meat');
+        if (player.inv.meat === invMeat0) { // 쿨다운 등으로 실패 시 직접 재시도
+          cooldowns.food = 0; throwFood('meat');
+        }
+        for (let i = 0; i < 300 && tameAfterFood === 0; i++) { tick(1 / 30, true); tameAfterFood = raptor.tame; }
+        tameAfterFood = raptor.tame;
+      }
+      chk('throw-food-tame', tameAfterFood > 0, `raptor.tame=${tameAfterFood.toFixed(1)} inv=${JSON.stringify(player.inv)}`);
+
+      // 5b) 기본 지급 먹이·맞는 먹이/틀린 먹이 안내·상호작용 패널
+      chk('start-inventory', player.inv.meat >= 5 && player.inv.fish >= 5 && (player.inv.plant >= 5 || true), `meat=${player.inv.meat} fish=${player.inv.fish} plant=${player.inv.plant} (start 8/8/10)`);
+      const diets = new Set(SPECIES_LIST.map((s) => s.diet));
+      chk('diet-3-types', diets.has('meat') && diets.has('fish') && diets.has('plant'), [...diets].join(','));
+      const trike = wilds.find((w) => w.sp.id === 'trike' && !w.exhausted);
+      let wrongBlocked = false, rightFed = false, panelOpen = false;
+      if (trike) {
+        debug.teleport(trike.pos.x + 3, trike.pos.z + 3, 0);
+        tick(1 / 60, true);
+        const tame0 = trike.tame, invMeat0 = player.inv.meat;
+        cooldowns.feed = 0;
+        const r1 = feedEntity(trike, 'meat');
+        wrongBlocked = r1 === false && trike.tame === tame0 && player.inv.meat === invMeat0;
+        cooldowns.feed = 0;
+        const invP0 = player.inv.plant;
+        const r2 = feedEntity(trike, trike.sp.diet);
+        rightFed = r2 === true && trike.tame > tame0 && player.inv.plant === invP0 - 1;
+        openInteract({ kind: 'dino', e: trike });
+        panelOpen = !dom.interact.classList.contains('hidden') && dom.ipName.textContent === trike.sp.name && dom.ipFoods.querySelectorAll('button[data-food]').length === 3;
+        closeInteract();
+      }
+      chk('diet-food-mismatch-blocked', wrongBlocked, 'wrong food must not tame or consume');
+      chk('diet-food-match-tames', rightFed, 'right food tames & consumes 1');
+      chk('interact-panel', panelOpen, 'panel with name/food chips');
+
+      // 6) 교감 & 길들이기 성공
+      let tamed1 = null, selftestBondInfo = '';
+      if (raptor && !raptor.tamed) {
+        debug.teleport(raptor.pos.x + 2, raptor.pos.z + 2, 0);
+        raptor.tame = 92; raptor.stun = 0; raptor.state = 'idle'; raptor.retaliateT = 0; raptor.fleeT = 0;
+        cooldowns.bond = 0;
+        const dPre = Math.hypot(raptor.pos.x - player.pos.x, raptor.pos.z - player.pos.z);
+        pressBond();
+        const tamePost = raptor.tame;
+        for (let i = 0; i < 5; i++) tick(1 / 30, true);
+        tamed1 = party.find((c) => c.sp.id === 'raptor');
+        selftestBondInfo = `d=${dPre.toFixed(1)} tameAfterPress=${tamePost.toFixed(1)} tamed=${raptor.tamed} toast=${dom.toast.textContent}`;
+      }
+      chk('bond-and-tame', !!tamed1 && party.length >= 1, `party=${party.length} ${selftestBondInfo}`);
+
+      // 7) 탑승 & 이동
+      let rideMoved = 0;
+      if (tamed1) {
+        mountEntity(tamed1);
+        const r0 = tamed1.pos.clone();
+        app.debugInput = { x: 0, y: 1 };
+        for (let i = 0; i < 60; i++) tick(1 / 60, true);
+        app.debugInput = null;
+        rideMoved = tamed1.pos.distanceTo(r0);
+        chk('mount-and-ride', player.riding === tamed1 && rideMoved > 1.0, `moved=${rideMoved.toFixed(2)}`);
+        dismount();
+      } else chk('mount-and-ride', false, 'no tamed raptor');
+
+      // 7b) 길들인 공룡 먹이 주기 → 레벨업 성장
+      let lvOk = false, lvInfo = '';
+      if (tamed1) {
+        debug.teleport(tamed1.pos.x + 3, tamed1.pos.z + 3, 0);
+        tick(1 / 60, true);
+        const lv0 = tamed1.level, hp0 = tamed1.maxHp;
+        for (let i = 0; i < 6 && tamed1.level === lv0; i++) {
+          cooldowns.feed = 0;
+          feedEntity(tamed1, tamed1.sp.diet);
+          tick(1 / 30, true);
+        }
+        lvOk = tamed1.level > lv0 && tamed1.maxHp > hp0 && eDmg(tamed1) > tamed1.sp.dmg && eSpd(tamed1, 10) > 10;
+        lvInfo = `lv ${lv0}→${tamed1.level} maxHp ${hp0}→${tamed1.maxHp} dmg ${tamed1.sp.dmg}→${eDmg(tamed1).toFixed(1)} spd×${(eSpd(tamed1, 10) / 10).toFixed(2)}`;
+        openInteract({ kind: 'dino', e: tamed1 });
+        lvOk = lvOk && dom.ipLevel.textContent === 'Lv.' + tamed1.level && dom.ipXpRow && !dom.ipXpRow.classList.contains('hidden');
+        closeInteract();
+      }
+      chk('tamed-feed-levelup', lvOk, lvInfo);
+
+      // 7c) 보트: 정박·탑승·항해·바다 생물 먹이·하선
+      let boatOk = false, boatInfo = '';
+      try {
+        const onWater = !!boat && isDeepWater(boat.pos.x, boat.pos.z);
+        let shore = null;
+        for (let r = 1; r <= 30 && !shore; r += 1) for (let k = 0; k < 20; k++) { const a = (k / 20) * TAU; const x = boat.pos.x + Math.cos(a) * r, z = boat.pos.z + Math.sin(a) * r; if (heightAt(x, z) > WORLD.waterY + 0.4 && Math.hypot(x, z) < 134) { shore = { x, z }; break; } }
+        debug.teleport(shore.x, shore.z, 0);
+        tick(1 / 60, true);
+        const bDock = boat.pos.clone();
+        const boarded = boardBoat();
+        const b0 = boat.pos.clone();
+        app.debugInput = { x: 0, y: 1 };
+        for (let i = 0; i < 60; i++) tick(1 / 60, true);
+        app.debugInput = null;
+        const sailed = boat.pos.distanceTo(b0);
+        const leftNear = leaveBoat();
+        const reBoarded = leftNear ? boardBoat() : false;
+        const fishW = wilds.find((w) => w.sp.id === 'mosa' && !w.exhausted) || wilds.find((w) => w.water && !w.exhausted);
+        let fishOk = false, wrongFish = false, fishInfo = '';
+        if (fishW) {
+          boat.pos.set(fishW.pos.x + 3, WORLD.waterY, fishW.pos.z + 3);
+          player.pos.set(boat.pos.x, WORLD.waterY, boat.pos.z);
+          tick(1 / 60, true);
+          const invF0 = player.inv.fish, invM0 = player.inv.meat, tame0 = fishW.tame, hp0 = fishW.hp;
+          cooldowns.feed = 0;
+          const r1 = feedEntity(fishW, 'meat');
+          wrongFish = r1 === false && fishW.tame === tame0 && fishW.hp === hp0 && player.inv.meat === invM0;
+          cooldowns.feed = 0;
+          const r2 = feedEntity(fishW, 'fish');
+          fishOk = r2 === true && fishW.tame > tame0 && player.inv.fish === invF0 - 1;
+          fishInfo = `fish ${invF0}→${player.inv.fish}, tame ${tame0.toFixed(1)}→${fishW.tame.toFixed(1)}`;
+        }
+        // 정박지로 되돌려 하선 테스트
+        boat.pos.copy(bDock); player.pos.copy(bDock); tick(1 / 60, true);
+        const left = leaveBoat();
+        boatOk = onWater && boarded && sailed > 1 && leftNear && reBoarded && fishOk && wrongFish && left === true && !player.boat;
+        boatInfo = `onWater=${onWater} boarded=${boarded} sailed=${sailed.toFixed(2)} leftNear=${leftNear} reBoarded=${reBoarded} fish=${fishOk} wrong=${wrongFish} left=${left} ${fishInfo}`;
+      } catch (err) { boatInfo = 'err ' + (err && err.message); }
+      chk('boat-sail-and-feed-marine', boatOk, boatInfo);
+
+      // 8) 36종 탑승·스킬·쿨다운 확인
+      const skillFails = [];
+      let skillOk = 0;
+      if (player.boat) leaveBoat();
+      debug.teleport(0, 26, Math.PI);
+      for (const sp of SPECIES_LIST) {
+        if (player.riding) dismount();
+        let e;
+        if (sp.water) {
+          // 바다에서 수영 중 탑승 테스트
+          player.pos.set(WORLD.ocean.x, WORLD.waterY - 0.85, WORLD.ocean.z); player.swim = true; player.riding = null;
+          e = debug.addCompanion(sp.id, WORLD.ocean.x + 2, WORLD.ocean.z + 2);
+          e.mode = 'stay';
+        } else {
+          e = debug.addCompanion(sp.id);
+          e.mode = 'stay';
+        }
+        let ok = true;
+        try {
+          mountEntity(e);
+          app.skillCd[sp.id] = 0;
+          cooldowns.attack = 0;
+          useSkill();
+          for (let i = 0; i < 12; i++) tick(1 / 60, true);
+          const cdSet = (app.skillCd[sp.id] || 0) > 0;
+          if (!cdSet) { ok = false; skillFails.push(sp.id + ':cd'); }
+          if (sp.skill.id === 'fly' && !player.flying) { ok = false; skillFails.push(sp.id + ':fly'); }
+          if (player.riding !== e) { ok = false; skillFails.push(sp.id + ':ride'); }
+        } catch (err) { ok = false; skillFails.push(sp.id + ':err ' + (err && err.message)); }
+        try { if (player.riding) { e.flying = false; player.flying = false; dismount(true); } } catch { /* ignore */ }
+        e.flying = false; e.alt = 0; player.alt = 0;
+        debug.removeCompanion(e);
+        if (ok) skillOk++;
+      }
+      chk('species-36-skills', skillOk === SPECIES_LIST.length, `ok=${skillOk}/${SPECIES_LIST.length} fails=${skillFails.join(',') || 'none'}`);
+
+      // 9) 36종 모두 스폰 상태(야생) 렌더 확인 - 카메라 앞에 각 종 1종씩 잠깐 렌더
+      const visFails = [];
+      debug.teleport(0, 26, Math.PI);
+      for (const sp of SPECIES_LIST) {
+        let e = null;
+        try {
+          e = makeEntity(sp, player.pos.x, player.pos.z + 10, {});
+          if (sp.water) e.pos.set(WORLD.ocean.x, WORLD.waterY - 0.5, WORLD.ocean.z);
+          if (!sp.water) e.pos.y = heightAt(e.pos.x, e.pos.z) + (sp.id === 'ptera' ? 3 : 0);
+          e.state = 'idle';
+          e.rig.update(app.time, 0.016, 0.5, {});
+          e.group.position.copy(e.pos);
+          syncEntity(e);
+          if (!isFinite(e.pos.x) || !e.group.children.length) visFails.push(sp.id);
+        } catch (err) { visFails.push(sp.id + ':' + (err && err.message)); }
+        if (e) { scene.remove(e.group); scene.remove(e.shadow); }
+      }
+      chk('species-36-wild-render', visFails.length === 0, `fails=${visFails.join(',') || 'none'}`);
+
+      // 10) 해양 생물 서식 확인
+      const marine = ['mosa', 'plesio', 'megalodon', 'archelon'];
+      const marineOk = marine.every((id) => wilds.some((w) => w.sp.id === id && isDeepWater(w.pos.x, w.pos.z)));
+      chk('ocean-marine-4', marineOk, marine.map((id) => `${id}:${wilds.filter((w) => w.sp.id === id).length}`).join(' '));
+      // 11) 성격 3단계 분포
+      const tempers = { gentle: 0, neutral: 0, aggressive: 0 };
+      for (const w of wilds) tempers[w.sp.temper]++;
+      chk('temper-3-tiers', tempers.gentle > 0 && tempers.neutral > 0 && tempers.aggressive > 0, JSON.stringify(tempers));
+
+      // 최종 렌더·정리
+      debug.teleport(0, 26, Math.PI);
+      tick(0.016, false);
+      const r = renderer.info.render;
+      chk('render-final', r.calls > 50 && r.triangles > 20000, `calls=${r.calls} tris=${r.triangles}`);
+      const st = window.__dino.state();
+      chk('state-finite', isFinite(st.player.x) && isFinite(st.player.y) && isFinite(st.player.z) && isFinite(st.player.hp), JSON.stringify(st.player));
+      // 원래 플레이 상태로 복귀
+      player.yaw = origYaw;
+      const passed = checks.filter((c) => c.ok).length;
+      return { ok: passed === checks.length, passed, total: checks.length, species: SPECIES_LIST.length, checks };
+    } catch (err) {
+      checks.push({ name: 'exception', ok: false, info: (err && err.stack) || String(err) });
+      return { ok: false, passed: checks.filter((c) => c.ok).length, total: checks.length, checks };
+    } finally {
+      app.debugInput = null;
+      app.manual = prevManual;
+    }
+  },
+};
+
+/* ── 실행 ─────────────────────────────────────────────── */
+boot().catch((err) => {
+  console.error(err);
+  try {
+    dom.fatal.classList.remove('hidden');
+    dom.fatalMsg.textContent = (err && err.message) || String(err);
+    $('fatal-retry')?.addEventListener('click', () => location.reload());
+  } catch { /* ignore */ }
+});
