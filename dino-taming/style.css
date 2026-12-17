@@ -169,17 +169,32 @@ button { font-family: inherit; color: inherit; }
   transition: transform 0.06s linear; will-change: transform;
 }
 
-/* ── 소지 자원 칩 ─────────────────────────────── */
-#res-chip {
-  display: flex; align-items: center; gap: 4px; margin-top: 5px; flex-wrap: wrap; max-width: 46vw;
-  font-size: 11px; font-weight: 800; color: #f4ecd8;
+/* ── 하단 핫바 (소지 자원·도구) ────────────────── */
+#hotbar {
+  --hb: 38px; --hbg: 5px;
+  position: absolute; left: 50%; transform: translateX(-50%);
+  bottom: calc(var(--sab) + 10px);
+  display: flex; align-items: center; justify-content: center; gap: var(--hbg);
+  z-index: 5; pointer-events: none;
 }
-#res-chip span {
-  display: inline-flex; align-items: center; gap: 2px; padding: 2px 6px; border-radius: 9px;
-  background: rgba(12, 20, 14, 0.62); border: 1px solid rgba(255, 240, 200, 0.2);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+.hb-slot {
+  position: relative; flex: none; width: var(--hb); height: var(--hb);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 2px 0 3px; border-radius: 9px;
+  background: linear-gradient(180deg, rgba(34, 46, 34, 0.74), rgba(10, 16, 10, 0.84));
+  border: 1.5px solid rgba(255, 240, 200, 0.38);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(6px);
+  transition: opacity 0.2s, border-color 0.2s;
 }
-#res-chip b { font-size: 11px; color: #ffe6ae; }
+.hb-slot .hb-ico { font-size: calc(var(--hb) * 0.46); line-height: 1; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.75)); }
+.hb-slot .hb-num {
+  font-size: calc(var(--hb) * 0.3); font-weight: 900; line-height: 1.1; margin-top: 1px;
+  color: #ffe6ae; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); font-variant-numeric: tabular-nums;
+}
+.hb-slot.zero { opacity: 0.48; }
+.hb-slot.zero .hb-num { color: rgba(255, 255, 255, 0.78); }
+.hb-slot.tool { border-color: rgba(255, 205, 110, 0.62); background: linear-gradient(180deg, rgba(66, 46, 22, 0.8), rgba(24, 16, 8, 0.88)); }
 
 /* ── 탑승 중 최소 조작 ─────────────────────────── */
 #ride-bar {
@@ -407,6 +422,7 @@ button { font-family: inherit; color: inherit; }
   #toast { top: 30%; font-size: 13px; padding: 7px 16px; }
   #joy-zone { width: 34%; height: 74%; min-width: 150px; }
   #joy-base { left: calc(14px + var(--sal)); bottom: calc(12px + var(--sab)); }
+  #hotbar { --hb: 36px; --hbg: 4px; bottom: calc(var(--sab) + 8px); }
   #joy-knob { width: 46px; height: 46px; margin: -23px 0 0 -23px; }
   #actions { right: calc(10px + var(--sar)); bottom: calc(10px + var(--sab)); gap: 6px; }
   .act-row { gap: 7px; }
@@ -535,4 +551,19 @@ button { font-family: inherit; color: inherit; }
   #joy-base { left: calc(12px + var(--sal)); bottom: calc(16px + var(--sab)); }
   #joy-knob { width: 48px; height: 48px; margin: -24px 0 0 -24px; }
   #btn-main .ico { font-size: 30px; }
+}
+
+/* ── 세로 핸드폰: 하단 핫바가 조이스틱·달리기와 겹치지 않게 ── */
+@media (orientation: portrait) and (max-width: 560px) {
+  #hotbar { --hb: 32px; --hbg: 4px; bottom: calc(var(--sab) + 8px); }
+  #joy-base { bottom: calc(var(--sab) + 52px); }
+  /* 핫바 줄 위부터 조이스틱 터치를 받도록 (핫바 탭이 이동으로 새지 않게) */
+  #joy-zone { bottom: calc(var(--sab) + 44px); }
+}
+@media (orientation: portrait) and (max-width: 400px) {
+  #hotbar { --hb: 30px; --hbg: 3px; }
+}
+@media (orientation: portrait) and (max-width: 360px) {
+  #hotbar { --hb: 26px; --hbg: 2px; }
+  .hb-slot { border-width: 1px; border-radius: 7px; }
 }

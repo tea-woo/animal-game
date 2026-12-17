@@ -1,16 +1,16 @@
 // DINO TAMER — 메인 게임 루프 (탐험·채집·길들이기·탑승·스킬·성격 AI·바이옴·해양)
-import THREE from './three.js?v=20261217b';
-import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261217b';
+import THREE from './three.js?v=20261217c';
+import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261217c';
 import {
   buildWorld, heightAt, biomeAt, WORLD, BIOMES, isDeepWater, riverDist, RIVER,
   makeCarrot, makeCabbage, makePumpkin, makeBerryBush, makeFernShoot, makeAvocado,
   makePine, makeBroadleaf, makePalm, makeDeadTree, makeRock,
-} from './world.js?v=20261217b';
-import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261217b';
-import { buildDino } from './dinomodels.js?v=20261217b';
-import { buildExplorer, installZoomGuards } from './player.js?v=20261217b';
-import { Sfx } from './audio.js?v=20261217b';
-import { heartTexture, glowTexture } from './textures.js?v=20261217b';
+} from './world.js?v=20261217c';
+import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261217c';
+import { buildDino } from './dinomodels.js?v=20261217c';
+import { buildExplorer, installZoomGuards } from './player.js?v=20261217c';
+import { Sfx } from './audio.js?v=20261217c';
+import { heartTexture, glowTexture } from './textures.js?v=20261217c';
 
 /* ── 전역 상태 ───────────────────────────────────────── */
 let renderer, scene, camera, world, sfx, explorer;
@@ -1665,6 +1665,18 @@ function updateInvHUD() {
   set(dom.resWood, player.inv.wood || 0);
   set(dom.resStone, player.inv.stone || 0);
   set(dom.resSaddle, app.craft.saddle || 0);
+  const axe = app.craft.axe || 0;
+  set(dom.resAxe, axe);
+  if (dom.hbAxe) dom.hbAxe.classList.toggle('hidden', axe <= 0);
+  // 하단 핫바: 수량 0인 칸은 흐리게
+  if (dom.hotbar) {
+    for (const slot of dom.hotbar.children) {
+      if (slot.classList.contains('hidden')) continue;
+      const num = slot.querySelector('.hb-num');
+      const v = num ? Number(num.textContent) || 0 : 0;
+      slot.classList.toggle('zero', v <= 0);
+    }
+  }
   if (dom.craftOpen && app.craftOpen) renderCraft();
 }
 function updatePartyCount() { dom.partyCount.textContent = party.length; }
@@ -2263,6 +2275,7 @@ async function boot() {
   dom.rideBar = $('ride-bar'); dom.rbSkill = $('rb-skill'); dom.rbOff = $('rb-off'); dom.rbUp = $('rb-up'); dom.rbDown = $('rb-down');
   dom.resMeat = $('res-meat'); dom.resFish = $('res-fish'); dom.resPlant = $('res-plant');
   dom.resWood = $('res-wood'); dom.resStone = $('res-stone'); dom.resSaddle = $('res-saddle');
+  dom.hotbar = $('hotbar'); dom.hbAxe = $('hb-axe'); dom.resAxe = $('res-axe');
   dom.btnBoat = $('btn-boat');
   dom.interact = $('interact'); dom.ipEmoji = $('ip-emoji'); dom.ipName = $('ip-name'); dom.ipSub = $('ip-sub');
   dom.ipTemper = $('ip-temper'); dom.ipDiet = $('ip-diet'); dom.ipLevel = $('ip-level'); dom.ipState = $('ip-state');
@@ -2580,6 +2593,21 @@ window.__dino = {
         chk('tap-ui-only', !document.getElementById('btn-main') && !document.getElementById('btn-a') && !document.getElementById('btn-mount') && !document.getElementById('btn-item1')
           && rowBtns <= 1 && !!document.getElementById('ride-bar') && !!document.getElementById('btn-craft') && !!dom.craftPanel,
           `actionsBtns=${rowBtns} rideBar=${!!dom.rideBar} craftBtn=${!!dom.btnCraft} craftPanel=${!!dom.craftPanel}`);
+      }
+      {
+        // 소지 자원·도구는 상단 칩이 아니라 화면 맨 아래 가운데 핫바에 있어야 한다
+        const hb = document.getElementById('hotbar');
+        const tl = document.getElementById('top-left');
+        const slots = hb ? [...hb.querySelectorAll('.hb-slot:not(.hidden)')] : [];
+        const r = hb ? hb.getBoundingClientRect() : { left: 0, right: 0, top: 0, bottom: 0 };
+        const rj = document.getElementById('joy-base').getBoundingClientRect();
+        const rs = document.getElementById('btn-sprint').getBoundingClientRect();
+        const ov = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+        const inTopLeft = !!(tl && hb && tl.contains(hb));
+        const centered = Math.abs((r.left + r.right) / 2 - innerWidth / 2) < 8;
+        const atBottom = r.bottom <= innerHeight + 0.5 && r.bottom > innerHeight - 70 && r.top > innerHeight * 0.72;
+        chk('hotbar-bottom', !!hb && slots.length >= 6 && !inTopLeft && centered && atBottom && !ov(r, rj) && !ov(r, rs) && !document.getElementById('res-chip'),
+          `slots=${slots.length} center=${centered} bottom=${atBottom} joyOv=${ov(r, rj)} sprOv=${ov(r, rs)} rect=${r.left | 0},${r.top | 0},${r.right | 0},${r.bottom | 0} vp=${innerWidth}x${innerHeight}`);
       }
 
       // 1) 36종 스폰 확인
