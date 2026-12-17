@@ -1,16 +1,16 @@
 // DINO TAMER — 메인 게임 루프 (탐험·채집·길들이기·탑승·스킬·성격 AI·바이옴·해양)
-import THREE from './three.js?v=20261217a';
-import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261217a';
+import THREE from './three.js?v=20261217b';
+import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261217b';
 import {
   buildWorld, heightAt, biomeAt, WORLD, BIOMES, isDeepWater, riverDist, RIVER,
   makeCarrot, makeCabbage, makePumpkin, makeBerryBush, makeFernShoot, makeAvocado,
   makePine, makeBroadleaf, makePalm, makeDeadTree, makeRock,
-} from './world.js?v=20261217a';
-import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261217a';
-import { buildDino } from './dinomodels.js?v=20261217a';
-import { buildExplorer, installZoomGuards } from './player.js?v=20261217a';
-import { Sfx } from './audio.js?v=20261217a';
-import { heartTexture, glowTexture } from './textures.js?v=20261217a';
+} from './world.js?v=20261217b';
+import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261217b';
+import { buildDino } from './dinomodels.js?v=20261217b';
+import { buildExplorer, installZoomGuards } from './player.js?v=20261217b';
+import { Sfx } from './audio.js?v=20261217b';
+import { heartTexture, glowTexture } from './textures.js?v=20261217b';
 
 /* ── 전역 상태 ───────────────────────────────────────── */
 let renderer, scene, camera, world, sfx, explorer;
@@ -24,7 +24,7 @@ const app = {
 const player = {
   pos: new THREE.Vector3(0, heightAt(0, 6), 6), yaw: Math.PI, hp: 100, maxHp: 100,
   riding: null, boat: null, flying: false, alt: 0, swim: false, gait: 0, stepT: 0, dustT: 0, sprinting: false,
-  inv: { meat: 8, fish: 8, plant: 10, wood: 0, stone: 0 }, selFood: 'meat',
+  inv: { meat: 8, fish: 8, plant: 10, wood: 0, stone: 1 }, selFood: 'meat',
   dashT: 0, dashSpeed: 0, dashHit: null, dashDmg: 0, dashCd: 0, dashKnock: 0, dashStun: 0,
   areaHitAt: 0, areaHit: null,
 };
@@ -59,6 +59,10 @@ const dist2 = (ax, az, bx, bz) => Math.hypot(ax - bx, az - bz);
 const distE = (e) => Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z);
 const distOfOcean = (x, z) => Math.hypot(x - WORLD.ocean.x, z - WORLD.ocean.z);
 const groundYOf = (x, z) => Math.max(heightAt(x, z), WORLD.waterY - 0.25);
+// 반수생(수영 가능) 종 — 스피노사우루스·바리오닉스 등: 물에 들어가면 수면에 떠서 헤엄친다
+const inWaterAt = (x, z) => heightAt(x, z) < WORLD.waterY - 0.6;
+const isSwimmer = (sp, x, z) => !!sp.amphibious && inWaterAt(x, z);
+const swimY = () => WORLD.waterY - 0.55;
 function yawTo(ax, az, bx, bz) { return Math.atan2(bx - ax, bz - az); }
 function findLandNear(x, z, maxR = 60) {
   const R = WORLD.playRadius - 2;
@@ -970,9 +974,15 @@ function dismount(force = false) {
     player.pos.set(px, WORLD.waterY - 0.85, pz);
     player.swim = true;
   } else {
-    if (heightAt(px, pz) < WORLD.waterY - 0.5) { px = e.pos.x - rx * (e.radius + 0.9); pz = e.pos.z - rz * (e.radius + 0.9); }
-    if (heightAt(px, pz) < WORLD.waterY - 0.5) { const p = findLandNear(player.pos.x, player.pos.z, 50); px = p.x; pz = p.z; }
-    player.pos.set(px, heightAt(px, pz), pz);
+    if (e.sp.amphibious && heightAt(px, pz) < WORLD.waterY - 0.5) {
+      // 반수생 공룡에서 물위에서 내리면 플레이어는 헤엄친다
+      player.pos.set(px, WORLD.waterY - 0.85, pz);
+      player.swim = true;
+    } else {
+      if (heightAt(px, pz) < WORLD.waterY - 0.5) { px = e.pos.x - rx * (e.radius + 0.9); pz = e.pos.z - rz * (e.radius + 0.9); }
+      if (heightAt(px, pz) < WORLD.waterY - 0.5) { const p = findLandNear(player.pos.x, player.pos.z, 50); px = p.x; pz = p.z; }
+      player.pos.set(px, heightAt(px, pz), pz);
+    }
   }
   player.yaw = e.yaw;
   e.pos.y = e.water ? WORLD.waterY - e.submerge : heightAt(e.pos.x, e.pos.z);
@@ -1111,7 +1121,7 @@ function updateRiding(dt, jx, jy, mag) {
     if (isDeepWater(nx, nz) && distOfOcean(nx, nz) < WORLD.ocean.r - 2) { e.pos.x = nx; e.pos.z = nz; } else speed = 0;
     e.pos.y = damp(e.pos.y, WORLD.waterY - e.submerge + Math.sin(app.time * 1.6) * 0.05, 6, dt);
   } else {
-    speed = mag > 0.08 ? eSpd(e, sp.mountedSpeed * MAP_SPEED) * (0.55 + 0.45 * mag) * (boostOn ? 1.22 : 1) * (sharp ? 0.42 : 1) : 0;
+    speed = mag > 0.08 ? eSpd(e, sp.mountedSpeed * MAP_SPEED) * (0.55 + 0.45 * mag) * (boostOn ? 1.22 : 1) * (sharp ? 0.42 : 1) * (isSwimmer(sp, e.pos.x, e.pos.z) ? 0.6 : 1) : 0;
     if (dx || dz) e.yaw = dampAngle(e.yaw, wantYaw, sharp ? 4.8 : 2.8, dt);
     if (player.dashT > 0) {
       player.dashT -= dt;
@@ -1131,12 +1141,19 @@ function updateRiding(dt, jx, jy, mag) {
       }
     }
     const nx = e.pos.x + Math.sin(e.yaw) * speed * dt, nz = e.pos.z + Math.cos(e.yaw) * speed * dt;
-    if (heightAt(nx, nz) > WORLD.waterY - 0.7) { e.pos.x = nx; e.pos.z = nz; } else if (speed > 0 && player.dashCd <= 0) {
+    if (heightAt(nx, nz) > WORLD.waterY - 0.7 || sp.amphibious) { e.pos.x = nx; e.pos.z = nz; } else if (speed > 0 && player.dashCd <= 0) {
       if (speed < 6) pushFloatMsg('여기는 물이 깊어 들어갈 수 없어요!');
       speed = 0;
     }
     const dR = Math.hypot(e.pos.x, e.pos.z); const LIM = WORLD.playRadius; if (dR > LIM) { e.pos.x = e.pos.x / dR * LIM; e.pos.z = e.pos.z / dR * LIM; }
-    e.pos.y = heightAt(e.pos.x, e.pos.z);
+    if (isSwimmer(sp, e.pos.x, e.pos.z)) {
+      // 반수생 공룡 탑승 중 물에 들어가면 수면에 떠서 헤엄
+      e.swimming = true;
+      e.pos.y = damp(e.pos.y, swimY() + Math.sin(app.time * 2.0) * 0.07, 5, dt);
+    } else {
+      e.swimming = false;
+      e.pos.y = heightAt(e.pos.x, e.pos.z);
+    }
     // 탑승 중 스킬(포효 등)용 궤적
     if (player.dashT > 0) spawnRing(e.pos.x, e.pos.y + 0.4, e.pos.z, 0xffe0a0, e.radius + 1.5, 0.25);
   }
@@ -1304,7 +1321,7 @@ function updateWild(e, dt) {
       else if (e.state === 'chase') { /* 해안에 걸려 있음 */ }
     } else if (e.flying && !e.tamed && isFlyer) {
       e.pos.x = nx; e.pos.z = nz;
-    } else if (heightAt(nx, nz) > WORLD.waterY - 0.72) {
+    } else if (heightAt(nx, nz) > WORLD.waterY - 0.72 || sp.amphibious) {
       e.pos.x = nx; e.pos.z = nz;
     } else if (e.state === 'wander') { e.state = 'idle'; e.stateT = rand(0.5, 1.5); }
     if (e.state === 'wander' && Math.hypot(e.pos.x - e.home.x, e.pos.z - e.home.z) > e.homeR + 4) { e.state = 'idle'; e.stateT = 0.6; }
@@ -1320,12 +1337,17 @@ function updateWild(e, dt) {
   }
   if (e.water) {
     e.pos.y = damp(e.pos.y, WORLD.waterY - e.submerge + Math.sin(app.time * 1.6 + e.uid) * 0.05, 5, dt);
+  } else if (isSwimmer(sp, e.pos.x, e.pos.z)) {
+    // 반수생 종이 물에 들어간 경우 — 수면에 떠서 헤엄
+    e.swimming = true;
+    e.pos.y = damp(e.pos.y, swimY() + Math.sin(app.time * 2.1 + e.uid) * 0.07, 5, dt);
   } else {
+    e.swimming = false;
     const gy = isFlyer ? Math.max(heightAt(e.pos.x, e.pos.z), WORLD.waterY - 0.2) : heightAt(e.pos.x, e.pos.z);
     e.pos.y = gy + e.alt;
   }
 
-  e.gait = damp(e.gait, e.moving ? gaitT : 0, 8, dt);
+  e.gait = damp(e.gait, e.moving ? (e.swimming ? gaitT * 0.62 : gaitT) : 0, 8, dt);
   if (dP < 105) e.rig.update(app.time, dt, e.gait, { flying: e.flying, exhausted: false, spread: false });
   syncEntity(e);
 }
@@ -1432,11 +1454,12 @@ function updateCompanion(e, dt) {
     const step = speed * dt;
     const nx = e.pos.x + Math.sin(e.yaw) * step, nz = e.pos.z + Math.cos(e.yaw) * step;
     if (e.water) { if (isDeepWater(nx, nz)) { e.pos.x = nx; e.pos.z = nz; } }
-    else if (heightAt(nx, nz) > WORLD.waterY - 0.72) { e.pos.x = nx; e.pos.z = nz; }
+    else if (heightAt(nx, nz) > WORLD.waterY - 0.72 || e.sp.amphibious) { e.pos.x = nx; e.pos.z = nz; }
     else { e.state = 'idle'; }
   }
   if (e.water) e.pos.y = damp(e.pos.y, WORLD.waterY - e.submerge + Math.sin(app.time * 1.8 + e.uid) * 0.05, 5, dt);
-  else e.pos.y = heightAt(e.pos.x, e.pos.z);
+  else if (isSwimmer(e.sp, e.pos.x, e.pos.z)) { e.swimming = true; e.pos.y = damp(e.pos.y, swimY() + Math.sin(app.time * 1.9 + e.uid) * 0.07, 5, dt); }
+  else { e.swimming = false; e.pos.y = heightAt(e.pos.x, e.pos.z); }
   e.flying = false; e.alt = 0;
   e.gait = damp(e.gait, e.moving ? gaitT : 0, 8, dt);
   if (distE(e) < 95) e.rig.update(app.time, dt, e.gait, { flying: false });
@@ -2672,6 +2695,44 @@ window.__dino = {
           `saddle=${app.craft.saddle} wood ${w0}→${player.inv.wood} stone ${s0}→${player.inv.stone}`);
         const axeOk = craftItem('axe');
         chk('craft-axe', axeOk && app.craft.axe === 1 && nodeDamage() > 16, `axe=${app.craft.axe} nodeDmg=${nodeDamage()}`);
+      }
+
+      // 4c) 반수생 공룡(스피노·바리오닉스) 수영 — 물에 들어가면 수면에 떠서 이동
+      {
+        const spino = wilds.find((w) => w.sp.id === 'spino');
+        let swimOk = false, swimInfo = '';
+        if (spino) {
+          spino.pos.set(WORLD.ocean.x + 30, WORLD.waterY - 0.5, WORLD.ocean.z + 30);
+          // 야생 AI는 170m 안에서만 갱신된다 — 플레이어를 바다 옆으로 옮겨 관찰
+          player.pos.set(spino.pos.x + 42, WORLD.waterY - 0.4, spino.pos.z + 42);
+          spino.home.x = spino.pos.x; spino.home.z = spino.pos.z;
+          spino.state = 'wander'; spino.stateT = 3; spino.stun = 0; spino.exhausted = false; spino.retaliateT = 0; spino.fleeT = 0;
+          spino.wanderTarget.x = spino.pos.x + 10; spino.wanderTarget.z = spino.pos.z + 10;
+          const p0 = spino.pos.clone();
+          for (let i = 0; i < 120; i++) tick(1 / 30, true);
+          const moved = Math.hypot(spino.pos.x - p0.x, spino.pos.z - p0.z);
+          swimOk = spino.swimming === true && Math.abs(spino.pos.y - swimY()) < 0.8 && moved > 0.3;
+          swimInfo = `swim=${spino.swimming} y=${spino.pos.y.toFixed(2)} waterY=${WORLD.waterY} moved=${moved.toFixed(2)}`;
+        }
+        chk('amphibious-swim-wild', swimOk, swimInfo);
+        let rideSwim = false, rideInfo = '';
+        const se = debug.addCompanion('spino');
+        app.craft.saddle = Math.max(app.craft.saddle, 1);
+        se.mode = 'stay';
+        if (mountEntity(se)) {
+          se.pos.set(WORLD.ocean.x + 20, WORLD.waterY - 0.5, WORLD.ocean.z + 20);
+          tick(1 / 60, true);
+          app.debugInput = { x: 0, y: 1 };
+          const r0 = se.pos.clone();
+          for (let i = 0; i < 90; i++) tick(1 / 30, true);
+          app.debugInput = null;
+          const moved2 = Math.hypot(se.pos.x - r0.x, se.pos.z - r0.z);
+          rideSwim = se.swimming === true && Math.abs(se.pos.y - swimY()) < 0.8 && moved2 > 0.3;
+          rideInfo = `swim=${se.swimming} y=${se.pos.y.toFixed(2)} moved=${moved2.toFixed(2)}`;
+          dismount(true);
+          debug.removeCompanion(se);
+        }
+        chk('amphibious-swim-ride', rideSwim, rideInfo);
       }
 
       // 5) 약화 필수 규칙: 먼저 공격으로 HP 80% 이하로 낮춘 뒤 먹이 투척으로 길들이기

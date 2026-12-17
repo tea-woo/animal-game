@@ -56,7 +56,7 @@ export const SPECIES = {
   },
   spino: {
     id: 'spino', name: '스피노사우루스', en: 'Spinosaurus', emoji: '🦖', diet: 'meat', temper: 'aggressive',
-    hp: 350, walk: 2.4, run: 6.2, mountedSpeed: 10.5, radius: 2.0, height: 6.0,
+    hp: 350, walk: 2.4, run: 6.2, mountedSpeed: 10.5, radius: 2.0, height: 6.0, amphibious: true,
     aggro: 18, dmg: 29, attackRange: 5.2, attackCd: 1.8, tameMul: 0.55, biome: 'volcano',
     color: '#b0563a',
     desc: '거대한 돛과 악어처럼 길쭉한 주둥이를 가진 반수생 포식자.',
@@ -152,7 +152,7 @@ export const SPECIES = {
   },
   baryonyx: {
     id: 'baryonyx', name: '바리오닉스', en: 'Baryonyx', emoji: '🦖', diet: 'meat', temper: 'aggressive',
-    hp: 275, walk: 2.6, run: 6.4, mountedSpeed: 10.5, radius: 1.7, height: 3.6,
+    hp: 275, walk: 2.6, run: 6.4, mountedSpeed: 10.5, radius: 1.7, height: 3.6, amphibious: true,
     aggro: 16, dmg: 20, attackRange: 4.4, attackCd: 1.6, tameMul: 0.62, biome: 'jungle',
     color: '#5f7c70',
     desc: '악어처럼 긴 주둥이와 거대한 엄지 발톱을 가진 물가의 사냥꾼.',
