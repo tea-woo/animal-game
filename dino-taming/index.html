@@ -10,7 +10,7 @@
 <meta name="description" content="DINO TAMER — 선사시대 공룡·익룡·해양생물을 길들이고 타고 다니는 3D 오픈 월드 모바일 게임" />
 <title>DINO TAMER · 3D 공룡 길들이기</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦖</text></svg>" />
-<link rel="stylesheet" href="./style.css?v=20261216b" />
+<link rel="stylesheet" href="./style.css?v=20261217a" />
 <script>
 // iOS Safari 더블탭·핀치 확대 1차 방어선 (모듈 로드 전부터 즉시 차단)
 (function () {
@@ -53,6 +53,14 @@
         <span id="hp-text">100</span>
       </div>
       <div id="biome-chip"><span id="biome-ico">🌾</span><span id="biome-name">초원</span></div>
+      <div id="res-chip">
+        <span title="고기">🥩<b id="res-meat">8</b></span>
+        <span title="생선">🐟<b id="res-fish">8</b></span>
+        <span title="채소">🥬<b id="res-plant">10</b></span>
+        <span title="목재">🪵<b id="res-wood">0</b></span>
+        <span title="돌">🪨<b id="res-stone">0</b></span>
+        <span title="안장">🐴<b id="res-saddle">0</b></span>
+      </div>
     </div>
 
     <div id="focus-card" class="hidden">
@@ -67,6 +75,7 @@
     </div>
 
     <div id="top-right">
+      <button id="btn-craft" type="button" aria-label="제작"><span>🔨</span></button>
       <button id="btn-boat" type="button" aria-label="배 부르기/타기"><span>⛵</span></button>
       <button id="btn-party" type="button" aria-label="파티·도감"><span>🦕</span><b id="party-count">0</b></button>
       <button id="btn-mute" type="button" aria-label="소리 켜기/끄기">🔊</button>
@@ -80,21 +89,19 @@
       <div id="joy-base"><div id="joy-ring"></div><div id="joy-knob"></div></div>
     </div>
 
-    <!-- 액션 버튼 -->
+    <!-- 액션 버튼: 달리기만 남기고 나머지는 3D 화면 탭 상호작용으로 이동 -->
     <div id="actions">
       <div class="act-row row-sprint">
         <button id="btn-sprint" class="rnd sm sprint" type="button" aria-label="달리기" aria-pressed="false"><span class="ico">🏃</span><span class="lb">달리기</span></button>
       </div>
-      <div class="act-row row-top">
-        <button id="btn-item1" class="rnd sm" type="button"><span class="ico">🥩</span><span class="lb">고기</span><b class="cnt" id="cnt-meat">0</b><i class="cd"></i><em class="cdt"></em></button>
-        <button id="btn-item2" class="rnd sm" type="button"><span class="ico">🐟</span><span class="lb">생선</span><b class="cnt" id="cnt-fish">0</b><i class="cd"></i><em class="cdt"></em></button>
-        <button id="btn-item3" class="rnd sm" type="button"><span class="ico">🥬</span><span class="lb">채소</span><b class="cnt" id="cnt-plant">0</b><i class="cd"></i><em class="cdt"></em></button>
-      </div>
-      <div class="act-row row-mid">
-        <button id="btn-a" class="rnd md" type="button"><span class="ico">🤝</span><span class="lb">교감</span><i class="cd"></i><em class="cdt"></em></button>
-        <button id="btn-mount" class="rnd md" type="button"><span class="ico">🐴</span><span class="lb">탑승</span><i class="cd"></i><em class="cdt"></em></button>
-        <button id="btn-main" class="rnd lg" type="button"><span class="ico">⚔️</span><span class="lb">공격</span><i class="cd"></i><em class="cdt"></em></button>
-      </div>
+    </div>
+
+    <!-- 탑승 중에만 보이는 최소 조작 (스킬·내리기·비행 높이) -->
+    <div id="ride-bar" class="hidden">
+      <button id="rb-up" class="rnd sm hidden" type="button" aria-label="상승"><span class="ico">⬆️</span></button>
+      <button id="rb-down" class="rnd sm hidden" type="button" aria-label="하강"><span class="ico">⬇️</span></button>
+      <button id="rb-skill" class="rnd md" type="button" aria-label="스킬"><span class="ico">✨</span><em class="cdt"></em></button>
+      <button id="rb-off" class="rnd sm" type="button" aria-label="내리기"><span class="ico">⬇</span><span class="lb">내리기</span></button>
     </div>
   </div>
 
@@ -121,6 +128,19 @@
     </div>
   </div>
 
+  <!-- ── 제작 패널 ───────────────────────────────────── -->
+  <div id="craft-panel" class="hidden" role="dialog" aria-label="제작">
+    <div class="panel-box">
+      <header class="panel-head">
+        <b>🔨 제작</b>
+        <button id="craft-close" type="button" aria-label="닫기">✕</button>
+      </header>
+      <div id="craft-res" class="craft-res"></div>
+      <div id="craft-list" class="craft-list"></div>
+      <p class="craft-tip">🪵 목재와 🪨 돌은 화면의 <b>나무·바위를 탭</b>해 부수면 얻을 수 있어요. 작은 돌은 다가가면 자동으로 주워집니다.</p>
+    </div>
+  </div>
+
   <!-- ── 파티 · 도감 패널 ─────────────────────────────── -->
   <div id="party-panel" class="hidden" role="dialog" aria-label="파티와 도감">
     <div class="panel-box">
@@ -140,13 +160,13 @@
         <p class="tagline">선사시대 오픈 월드 · 36종 공룡·익룡·해양생물 길들이기</p>
       </div>
       <div class="start-cards">
-        <div class="scard"><b>🥩🐟🥬 맞는 먹이 &amp; 🤝 교감</b><span>공룡을 터치(우클릭)해 상호작용! 좋아하는 먹이로 길들이고 레벨업시키세요.</span></div>
-        <div class="scard"><b>🦕 타고 달리고 🌊 헤엄치고 ⛵ 항해</b><span>36종 공룡·익룡·해양생물을 길들여 탑승하고 스킬을 쓰세요.</span></div>
+        <div class="scard"><b>👆 화면을 탭해 상호작용</b><span>공룡·나무·바위·채집물을 직접 탭하세요! 짧은 탭은 상호작용, 드래그는 카메라 회전.</span></div>
+        <div class="scard"><b>🔨 제작 &amp; 🐴 안장</b><span>나무·바위를 부숴 🪵 목재·🪨 돌을 모아 제작! 안장을 만들고 씌워야 공룡을 탈 수 있어요.</span></div>
         <div class="scard"><b>🌾🌴🌋🏜️❄️🌊 7개 바이옴 대륙 탐험</b><span>1.6km×1.6km 광활한 대륙과 깊은 바다·강! 당근·양배추·호박·열매·아보카도·고사리를 채집해 먹이를 보충하고 🏃 달리기로 질주하세요.</span></div>
       </div>
       <div class="species-strip" id="start-species"></div>
       <button id="btn-start" type="button">모험 시작 ▶</button>
-      <p class="start-foot">왼쪽 조이스틱 이동 · 화면 드래그 카메라 · 오른쪽 버튼 행동 (PC: WASD / Space 공격 / E 교감 / F 탑승·스킬)</p>
+      <p class="start-foot">왼쪽 조이스틱 이동 · 드래그 카메라 · 대상 탭 상호작용 · 🔨 상단 제작 (PC: WASD / Space 공격 / E 교감 / F 스킬 / Q 탑승 / C 제작)</p>
     </div>
   </div>
 
@@ -162,6 +182,6 @@
   <div id="flash"></div>
   <div id="fatal" class="hidden"><div><b>게임을 불러오지 못했어요</b><p id="fatal-msg"></p><button id="fatal-retry" type="button">다시 시도</button></div></div>
 </div>
-<script type="module" src="./src/main.js?v=20261216b"></script>
+<script type="module" src="./src/main.js?v=20261217a"></script>
 </body>
 </html>

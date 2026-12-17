@@ -1,7 +1,7 @@
 // DINO TAMER — 공룡 11종 3D 모델 & 절차적 애니메이션
-import THREE from './three.js?v=20261216b';
-import { skinTexture } from './textures.js?v=20261216b';
-import { clamp, lerp, smoothstep, rgb, mixRgb, TAU } from './util.js?v=20261216b';
+import THREE from './three.js?v=20261217a';
+import { skinTexture } from './textures.js?v=20261217a';
+import { clamp, lerp, smoothstep, rgb, mixRgb, TAU } from './util.js?v=20261217a';
 
 /* ── 공용 머티리얼·지오메트리 헬퍼 ─────────────────── */
 const vcolMats = {}, colMats = {}, plainMats = {};
@@ -113,6 +113,21 @@ function addMesh(parent, geo, mat, x = 0, y = 0, z = 0) {
 
 function bodyMesh(parent, rings, kind, radial = 12) {
   return addMesh(parent, sweepGeometry(rings, radial), vcolMat(kind));
+}
+
+// 20261217a: 대형 종 몸통 슬리밍 — 가로 폭(w)·배 두께(h)를 줄여 뚱뚱한 공 모양 실루엣을 탄탄하게.
+// 메시 자신의 바운딩박스 중심을 축으로 축소해 목·다리·꼬리 등 부속 부품과의 정렬을 유지한다.
+function slimTorso(mesh, w = 1, h = 1, l = 1) {
+  if (!mesh || (w === 1 && h === 1 && l === 1)) return mesh;
+  mesh.geometry.computeBoundingBox();
+  const bb = mesh.geometry.boundingBox;
+  const cx = (bb.min.x + bb.max.x) * 0.5;
+  // 높이(h)는 등(윗면)을 축으로 줄여 등 가시·골판이 몸에서 뜨지 않고 배만 올라가게 하고,
+  // 길이(l)는 꼬리 쪽 끝을 축으로 늘려 목·꼬리 연결부가 벌어지지 않게 한다
+  const topY = bb.max.y, rearZ = bb.min.z;
+  mesh.scale.set(w, h, l);
+  mesh.position.set(cx * (1 - w), topY * (1 - h), rearZ * (1 - l));
+  return mesh;
 }
 
 function tailChain(parent, { x, y, z, lens, r0, r1, kind, top, belly, radial = 9, flat = 1.05 }) {
@@ -396,7 +411,7 @@ function buildTrike() {
     { z: 1.65, y: 1.55, rx: 0.72, ry: 0.82, top, belly },
     { z: 1.95, y: 1.45, rx: 0.42, ry: 0.5, top, belly },
   ];
-  bodyMesh(body, rings, kind, 14);
+  slimTorso(bodyMesh(body, rings, kind, 14), 0.86, 0.84, 1.04);
   const tail = tailChain(body, { x: 0, y: 1.5, z: -1.65, lens: [0.8, 0.75, 0.65, 0.55], r0: 0.42, r1: 0.05, kind, top, belly });
 
   const legs = [
@@ -536,7 +551,7 @@ function buildStego() {
     { z: 1.55, y: 1.52, rx: 0.5, ry: 0.56, top, belly },
     { z: 2.0, y: 1.4, rx: 0.33, ry: 0.36, top, belly },
   ];
-  bodyMesh(body, rings, kind, 14);
+  slimTorso(bodyMesh(body, rings, kind, 14), 0.86, 0.84, 1.04);
   const tail = tailChain(body, { x: 0, y: 1.88, z: -1.8, lens: [0.75, 0.7, 0.62, 0.55, 0.45], r0: 0.4, r1: 0.06, kind, top, belly });
   // 꼬리 가시 (테고마이저) 4개
   const spikeMat = plainMat(0xe6d8b4, { roughness: 0.4 });
@@ -863,7 +878,7 @@ function buildRex() {
   const kind = 'mottle';
   const top = rgb(98, 72, 54), belly = rgb(214, 194, 158), dark = rgb(74, 54, 42);
   const body = new THREE.Group(); g.add(body);
-  bodyMesh(body, [
+  slimTorso(bodyMesh(body, [
     { z: -2.4, y: 2.82, rx: 0.45, ry: 0.5, top, belly },
     { z: -1.7, y: 2.95, rx: 1.1, ry: 1.25, top, belly },
     { z: -0.8, y: 3.1, rx: 1.5, ry: 1.65, top, belly },
@@ -871,7 +886,7 @@ function buildRex() {
     { z: 1.05, y: 3.0, rx: 1.28, ry: 1.45, top, belly },
     { z: 1.75, y: 2.9, rx: 0.9, ry: 1.0, top: dark, belly },
     { z: 2.2, y: 2.95, rx: 0.62, ry: 0.72, top, belly },
-  ], kind, 14);
+  ], kind, 14), 0.84, 0.74, 1.12);
   const tail = tailChain(body, { x: 0, y: 2.9, z: -2.2, lens: [1.1, 1.0, 0.9, 0.8, 0.7, 0.55], r0: 0.72, r1: 0.05, kind, top, belly });
   // 등 가시 줄
   const ridgeMat = plainMat(0x3a2a20, { roughness: 0.8 });
@@ -1009,14 +1024,14 @@ function buildBrachio() {
   const kind = 'mottle';
   const top = rgb(122, 138, 112), belly = rgb(206, 208, 184), dark = rgb(104, 120, 98);
   const body = new THREE.Group(); g.add(body);
-  bodyMesh(body, [
+  slimTorso(bodyMesh(body, [
     { z: -2.6, y: 3.8, rx: 0.7, ry: 0.8, top, belly },
     { z: -1.7, y: 3.95, rx: 1.5, ry: 1.55, top, belly },
     { z: -0.5, y: 4.1, rx: 1.95, ry: 1.95, top, belly },
     { z: 0.7, y: 4.15, rx: 1.85, ry: 1.85, top: dark, belly },
     { z: 1.7, y: 3.85, rx: 1.35, ry: 1.3, top, belly },
     { z: 2.3, y: 3.5, rx: 0.85, ry: 0.85, top, belly },
-  ], kind, 16);
+  ], kind, 16), 0.88, 0.88, 1.04);
   const tail = tailChain(body, { x: 0, y: 3.5, z: -2.4, lens: [1.5, 1.4, 1.3, 1.2, 1.1, 1.0, 0.8], r0: 0.72, r1: 0.05, kind, top, belly });
 
   const legs = [
@@ -1154,7 +1169,7 @@ function buildSpino() {
     { z: 1.6, y: 2.6, rx: 0.6, ry: 0.7, top, belly },
     { z: 1.95, y: 2.6, rx: 0.38, ry: 0.42, top, belly },
   ];
-  bodyMesh(body, rings, kind, 14);
+  slimTorso(bodyMesh(body, rings, kind, 14), 0.84, 0.76, 1.10);
   const topAt = (z) => {
     for (let i = 0; i < rings.length - 1; i++) {
       if (z >= rings[i].z && z <= rings[i + 1].z) {
@@ -1325,7 +1340,7 @@ function buildAnky() {
     { z: 1.65, y: 0.9, rx: 0.52, ry: 0.46, top, belly },
     { z: 1.9, y: 0.86, rx: 0.32, ry: 0.3, top, belly },
   ];
-  bodyMesh(body, rings, kind, 14);
+  slimTorso(bodyMesh(body, rings, kind, 14), 0.88, 0.88, 1.02);
   const topAt = (z) => {
     for (let i = 0; i < rings.length - 1; i++) {
       if (z >= rings[i].z && z <= rings[i + 1].z) {
@@ -1889,7 +1904,7 @@ function buildMosa() {
   const kind = 'mottle';
   const top = rgb(54, 88, 122), belly = rgb(202, 216, 210), dark = rgb(38, 66, 96);
   const body = new THREE.Group(); g.add(body);
-  bodyMesh(body, [
+  slimTorso(bodyMesh(body, [
     { z: -3.2, y: 0, rx: 0.22, ry: 0.28, top, belly },
     { z: -2.2, y: 0.02, rx: 0.55, ry: 0.62, top, belly },
     { z: -1.0, y: 0.05, rx: 0.82, ry: 0.86, top, belly },
@@ -1897,7 +1912,7 @@ function buildMosa() {
     { z: 1.3, y: 0.05, rx: 0.72, ry: 0.78, top, belly },
     { z: 2.1, y: 0.03, rx: 0.5, ry: 0.52, top, belly },
     { z: 2.6, y: 0.02, rx: 0.34, ry: 0.34, top, belly },
-  ], kind, 14);
+  ], kind, 14), 0.82, 0.86);
   const tail = tailChain(body, { x: 0, y: 0.0, z: -3.05, lens: [1.1, 1.05, 1.0, 0.9, 0.8, 0.7], r0: 0.46, r1: 0.07, kind, top, belly, flat: 0.78 });
   // 꼬리 세로 지느러미
   const fluke = finMesh(0x3a5f88, 'wing', [[0.55, 0.15], [-0.85, 1.35], [-0.55, 0.1], [-0.9, -0.95], [-0.4, -0.6], [0.5, -0.15]], 0.1);
@@ -1986,14 +2001,14 @@ function buildPlesio() {
   const kind = 'mottle';
   const top = rgb(86, 162, 160), belly = rgb(214, 226, 214), dark = rgb(66, 132, 132);
   const body = new THREE.Group(); g.add(body);
-  bodyMesh(body, [
+  slimTorso(bodyMesh(body, [
     { z: -1.5, y: 0, rx: 0.18, ry: 0.2, top, belly },
     { z: -0.9, y: 0, rx: 0.55, ry: 0.5, top, belly },
     { z: -0.1, y: 0.02, rx: 0.82, ry: 0.72, top, belly },
     { z: 0.7, y: 0.02, rx: 0.78, ry: 0.7, top, belly },
     { z: 1.35, y: 0.02, rx: 0.5, ry: 0.48, top: dark, belly },
     { z: 1.6, y: 0.02, rx: 0.3, ry: 0.3, top, belly },
-  ], kind, 14);
+  ], kind, 14), 0.86, 0.88);
   const tail = tailChain(body, { x: 0, y: 0, z: -1.45, lens: [0.55, 0.5, 0.45], r0: 0.22, r1: 0.04, kind, top, belly, flat: 0.62 });
   // 꼬리 지느러미
   const tf = finMesh(0x3f7d7c, 'wing', [[0.25, 0.05], [-0.55, 0.5], [-0.35, 0.0], [-0.55, -0.45], [-0.1, -0.2], [0.25, -0.05]], 0.07);
@@ -2098,7 +2113,7 @@ function buildMegalodon() {
   const kind = 'rough';
   const top = rgb(98, 126, 150), belly = rgb(232, 238, 242), dark = rgb(72, 98, 122);
   const body = new THREE.Group(); g.add(body);
-  bodyMesh(body, [
+  slimTorso(bodyMesh(body, [
     { z: -2.6, y: 0, rx: 0.1, ry: 0.2, top, belly },
     { z: -1.9, y: 0, rx: 0.34, ry: 0.55, top, belly },
     { z: -1.0, y: 0, rx: 0.62, ry: 0.82, top, belly },
@@ -2107,7 +2122,7 @@ function buildMegalodon() {
     { z: 1.6, y: 0, rx: 0.54, ry: 0.62, top, belly },
     { z: 2.1, y: -0.02, rx: 0.3, ry: 0.36, top, belly },
     { z: 2.42, y: -0.04, rx: 0.12, ry: 0.14, top, belly },
-  ], kind, 14);
+  ], kind, 14), 0.84, 0.86);
   // 꼬리 (수직 꼬리지느러미 달린 체인)
   const tail = tailChain(body, { x: 0, y: 0, z: -2.5, lens: [0.7, 0.65, 0.55], r0: 0.36, r1: 0.08, kind, top, belly, flat: 1.15 });
   const cfin = finMesh(0x48627c, 'rough', [[0.5, 0.25], [-0.85, 1.5], [-0.9, 0.5], [-0.6, 0.0], [-0.8, -0.8], [-0.35, -0.55], [0.5, -0.2]], 0.12);
@@ -2315,7 +2330,7 @@ function buildTheropod(cfg) {
     [-0.62, 1.03, 0.17, 0.19], [-0.38, 1.03, 0.27, 0.31], [-0.08, 1.04, 0.31, 0.37],
     [0.26, 1.06, 0.30, 0.36], [0.54, 1.1, 0.25, 0.3], [0.8, 1.16, 0.17, 0.21],
   ];
-  bodyMesh(body, baseRings.map(([z, y, rx, ry], i) => ({ z: z * S, y: y * S, rx: rx * S * bulk, ry: ry * S * bulk, top: i % 2 ? top : dark, belly })), kind, 12);
+  slimTorso(bodyMesh(body, baseRings.map(([z, y, rx, ry], i) => ({ z: z * S, y: y * S, rx: rx * S * bulk, ry: ry * S * bulk, top: i % 2 ? top : dark, belly })), kind, 12), cfg.girth ?? 1, cfg.girthH ?? (cfg.girth ? 1 - (1 - cfg.girth) * 0.9 : 1));
 
   const nTail = cfg.tailSegs || 5;
   const tailTotal = (cfg.tailLen || 2.3) * S;
@@ -2510,7 +2525,7 @@ function buildCeratopsian(cfg) {
     [-1.75, 1.5, 0.35, 0.4], [-1.25, 1.6, 0.85, 0.8], [-0.55, 1.72, 1.02, 0.98], [0.25, 1.78, 1.05, 1.05],
     [1.05, 1.7, 0.95, 1.0], [1.65, 1.55, 0.72, 0.82], [1.95, 1.45, 0.42, 0.5],
   ];
-  bodyMesh(body, baseRings.map(([z, y, rx, ry], i) => ({ z: z * S, y: y * S, rx: rx * S * bulk, ry: ry * S * bulk, top: i === 2 || i === 3 ? dark : top, belly })), kind, 14);
+  slimTorso(bodyMesh(body, baseRings.map(([z, y, rx, ry], i) => ({ z: z * S, y: y * S, rx: rx * S * bulk, ry: ry * S * bulk, top: i === 2 || i === 3 ? dark : top, belly })), kind, 14), cfg.girth ?? 1, cfg.girthH ?? (cfg.girth ? 1 - (1 - cfg.girth) * 0.9 : 1));
   const tail = tailChain(body, { x: 0, y: 1.5 * S, z: -1.65 * S, lens: [0.8, 0.75, 0.65, 0.55].map((v) => v * S), r0: 0.42 * S * bulk, r1: 0.05 * S, kind, top, belly });
   const lc = cfg.colors.leg || dark;
   const legs = [
@@ -2622,7 +2637,7 @@ function buildSauropod(cfg) {
   const baseRings = [
     [-2.6, 3.8, 0.7, 0.8], [-1.7, 3.95, 1.5, 1.55], [-0.5, 4.1, 1.95, 1.95], [0.7, 4.15, 1.85, 1.85], [1.7, 3.85, 1.35, 1.3], [2.3, 3.5, 0.85, 0.85],
   ];
-  bodyMesh(body, baseRings.map(([z, y, rx, ry], i) => ({ z: z * S, y: y * S, rx: rx * S * bulk, ry: ry * S * bulk, top: i === 3 ? dark : top, belly })), kind, 16);
+  slimTorso(bodyMesh(body, baseRings.map(([z, y, rx, ry], i) => ({ z: z * S, y: y * S, rx: rx * S * bulk, ry: ry * S * bulk, top: i === 3 ? dark : top, belly })), kind, 16), cfg.girth ?? 1, cfg.girthH ?? (cfg.girth ? 1 - (1 - cfg.girth) * 0.9 : 1));
   const nTail = cfg.tailSegs || 7, tailTotal = (cfg.tailLen || 8.4) * S;
   const tail = tailChain(body, { x: 0, y: 3.5 * S, z: -2.4 * S, lens: stdLens(tailTotal, nTail), r0: 0.72 * S * bulk, r1: (cfg.whip ? 0.02 : 0.06) * S, kind, top, belly });
   const lc = cfg.colors.leg || dark;
@@ -2731,7 +2746,7 @@ function buildStegoVariant(cfg) {
     [-1.9, 1.95, 0.38, 0.42], [-1.35, 2.1, 0.9, 0.95], [-0.6, 2.22, 1.05, 1.18], [0.1, 2.05, 0.95, 1.08], [0.85, 1.78, 0.72, 0.82], [1.55, 1.52, 0.5, 0.56], [2.0, 1.4, 0.33, 0.36],
   ];
   const rings = baseRings.map(([z, y, rx, ry], i) => ({ z: z * S, y: y * S, rx: rx * S, ry: ry * S, top: i === 2 || i === 3 ? dark : top, belly }));
-  bodyMesh(body, rings, kind, 14);
+  slimTorso(bodyMesh(body, rings, kind, 14), cfg.girth ?? 1, cfg.girthH ?? (cfg.girth ? 1 - (1 - cfg.girth) * 0.9 : 1));
   const topAt = (z) => { for (let i = 0; i < rings.length - 1; i++) if (z >= rings[i].z && z <= rings[i + 1].z) { const t = (z - rings[i].z) / (rings[i + 1].z - rings[i].z); return lerp(rings[i].y + rings[i].ry, rings[i + 1].y + rings[i + 1].ry, t); } return rings[0].y; };
   const tail = tailChain(body, { x: 0, y: 1.88 * S, z: -1.8 * S, lens: [0.75, 0.7, 0.62, 0.55, 0.45].map((v) => v * S), r0: 0.4 * S, r1: 0.06 * S, kind, top, belly });
   const spikeMat = plainMat(cfg.spikeColor ?? 0xe6d8b4, { roughness: 0.4 });
@@ -2829,7 +2844,7 @@ function buildClubAnky(cfg) {
     [-1.75, 0.95, 0.5, 0.42], [-1.2, 1.02, 0.95, 0.72], [-0.4, 1.08, 1.1, 0.82], [0.45, 1.05, 1.15, 0.78], [1.15, 0.98, 0.9, 0.66], [1.65, 0.9, 0.52, 0.46], [1.9, 0.86, 0.32, 0.3],
   ];
   const rings = baseRings.map(([z, y, rx, ry], i) => ({ z: z * S, y: y * S, rx: rx * S, ry: ry * S, top: i === 2 || i === 3 ? dark : top, belly }));
-  bodyMesh(body, rings, kind, 14);
+  slimTorso(bodyMesh(body, rings, kind, 14), cfg.girth ?? 1, cfg.girthH ?? (cfg.girth ? 1 - (1 - cfg.girth) * 0.9 : 1));
   const topAt = (z) => { for (let i = 0; i < rings.length - 1; i++) if (z >= rings[i].z && z <= rings[i + 1].z) { const t = (z - rings[i].z) / (rings[i + 1].z - rings[i].z); return lerp(rings[i].y + rings[i].ry, rings[i + 1].y + rings[i + 1].ry, t); } return rings[0].y; };
   const rxAt = (z) => { for (let i = 0; i < rings.length - 1; i++) if (z >= rings[i].z && z <= rings[i + 1].z) { const t = (z - rings[i].z) / (rings[i + 1].z - rings[i].z); return lerp(rings[i].rx, rings[i + 1].rx, t); } return 0.8 * S; };
   const armorMat = texMat(cfg.armorColor ?? 0xa8956a, 'armor', { roughness: 0.7 });
@@ -3030,25 +3045,25 @@ function buildPteraVariant(cfg) {
 }
 
 const FAMILY_DEFS = {
-  allosaurus: () => buildTheropod({ id: 'allosaurus', S: 1.9, bulk: 1.0, kind: 'stripes', colors: { top: rgb(140, 104, 72), belly: rgb(224, 208, 176), dark: rgb(104, 74, 50) }, neckTilt: 0.58, crest: 'ridge', armLen: 0.42, clawLen: 0.2 }),
-  giganotosaurus: () => buildTheropod({ id: 'giganotosaurus', S: 2.85, bulk: 1.08, kind: 'mottle', colors: { top: rgb(118, 92, 86), belly: rgb(220, 208, 190), dark: rgb(84, 62, 62) }, neckTilt: 0.55, snout: 1.12, head: 0.92, crest: 'ridge', armLen: 0.34, clawLen: 0.2 }),
+  allosaurus: () => buildTheropod({ id: 'allosaurus', S: 1.9, bulk: 1.0, kind: 'stripes', colors: { top: rgb(140, 104, 72), belly: rgb(224, 208, 176), dark: rgb(104, 74, 50) }, neckTilt: 0.58, crest: 'ridge', armLen: 0.42, clawLen: 0.2, girth: 0.86 }),
+  giganotosaurus: () => buildTheropod({ id: 'giganotosaurus', S: 2.85, bulk: 1.08, kind: 'mottle', colors: { top: rgb(118, 92, 86), belly: rgb(220, 208, 190), dark: rgb(84, 62, 62) }, neckTilt: 0.55, snout: 1.12, head: 0.92, crest: 'ridge', armLen: 0.34, clawLen: 0.2, girth: 0.8 }),
   carnotaurus: () => buildTheropod({ id: 'carnotaurus', S: 1.9, bulk: 0.9, kind: 'mottle', colors: { top: rgb(168, 96, 72), belly: rgb(236, 218, 190), dark: rgb(124, 66, 50) }, neckTilt: 0.58, crest: 'helm', snout: 0.9, armLen: 0.16, clawLen: 0.06, head: 0.95 }),
   baryonyx: () => buildTheropod({ id: 'baryonyx', S: 2.0, bulk: 0.98, kind: 'stripes', colors: { top: rgb(96, 122, 108), belly: rgb(226, 222, 196), dark: rgb(64, 90, 82) }, neckTilt: 0.55, snout: 1.38, crest: 'ridge', spineRidge: 0.42, armLen: 0.55, clawLen: 0.46, head: 0.9 }),
   deinonychus: () => buildTheropod({ id: 'deinonychus', S: 1.15, bulk: 0.96, kind: 'stripes', colors: { top: rgb(166, 92, 52), belly: rgb(232, 214, 176), dark: rgb(112, 60, 36) }, neckTilt: 0.62, crest: 'feathers', feathers: true, crestColor: 0xd6762c, armLen: 0.36, clawLen: 0.18, sickle: true, tailSegs: 6 }),
   utahraptor: () => buildTheropod({ id: 'utahraptor', S: 1.55, bulk: 1.04, kind: 'stripes', colors: { top: rgb(176, 164, 154), belly: rgb(240, 236, 228), dark: rgb(118, 106, 102) }, neckTilt: 0.6, crest: 'feathers', feathers: true, crestColor: 0xc9d4e0, armLen: 0.42, clawLen: 0.26, sickle: true, tailSegs: 6 }),
   compy: () => buildTheropod({ id: 'compy', S: 0.55, bulk: 0.9, kind: 'stripes', colors: { top: rgb(196, 140, 84), belly: rgb(240, 226, 190), dark: rgb(146, 98, 54) }, neckTilt: 0.58, crest: 'feathers', feathers: true, crestColor: 0xd9822e, armLen: 0.3, clawLen: 0.1, tailSegs: 6, stride: 0.8 }),
   oviraptor: () => buildTheropod({ id: 'oviraptor', S: 0.86, bulk: 0.95, kind: 'stripes', colors: { top: rgb(178, 112, 128), belly: rgb(238, 220, 200), dark: rgb(126, 76, 92) }, neckTilt: 0.6, crest: 'fan', crestColor: 0xe0662e, beak: true, feathers: true, armLen: 0.38, clawLen: 0.18, tailSegs: 6 }),
-  therizino: () => buildTheropod({ id: 'therizino', S: 2.3, bulk: 1.28, kind: 'mottle', colors: { top: rgb(150, 132, 96), belly: rgb(232, 222, 194), dark: rgb(106, 92, 66) }, neckTilt: 0.5, neck: 1.5, neckSegs: 4, head: 0.5, beak: true, feathers: true, crestColor: 0x7a6a48, armLen: 1.05, armBase: -0.95, clawLen: 0.82, clawColor: 0xe8dcc0, tailSegs: 5 }),
+  therizino: () => buildTheropod({ id: 'therizino', S: 2.3, bulk: 1.28, kind: 'mottle', colors: { top: rgb(150, 132, 96), belly: rgb(232, 222, 194), dark: rgb(106, 92, 66) }, neckTilt: 0.5, neck: 1.5, neckSegs: 4, head: 0.5, beak: true, feathers: true, crestColor: 0x7a6a48, armLen: 1.05, armBase: -0.95, clawLen: 0.82, clawColor: 0xe8dcc0, tailSegs: 5, girth: 0.78 }),
   galli: () => buildTheropod({ id: 'galli', S: 1.42, bulk: 0.8, kind: 'stripes', colors: { top: rgb(196, 150, 88), belly: rgb(242, 228, 196), dark: rgb(146, 104, 56) }, neckTilt: 0.42, neck: 1.55, neckSegs: 4, head: 0.48, beak: true, armLen: 0.4, clawLen: 0.08, tailSegs: 6, stride: 0.78 }),
-  edmonto: () => buildTheropod({ id: 'edmonto', S: 2.15, bulk: 1.2, kind: 'stripes', colors: { top: rgb(112, 132, 116), belly: rgb(232, 224, 200), dark: rgb(78, 98, 86) }, neckTilt: 0.5, neck: 1.25, neckSegs: 3, head: 0.72, beak: true, armLen: 0.65, clawLen: 0.1, tailSegs: 6 }),
-  iguanodon: () => buildTheropod({ id: 'iguanodon', S: 2.0, bulk: 1.22, kind: 'mottle', colors: { top: rgb(112, 128, 86), belly: rgb(226, 220, 190), dark: rgb(78, 94, 60) }, neckTilt: 0.5, neck: 1.15, neckSegs: 3, head: 0.74, beak: true, armLen: 0.62, clawLen: 0.32, clawColor: 0xe6d8b8, tailSegs: 6 }),
-  styraco: () => buildCeratopsian({ id: 'styraco', S: 0.92, kind: 'rough', colors: { top: rgb(156, 128, 82), belly: rgb(228, 212, 172), dark: rgb(116, 92, 56) }, frill: 0.92, frillColor: 0xb8543a, frillKnobs: 16, frillSpikes: 6, frillSpikeLen: 0.72, noseHorn: 0.82, browHorns: 0.28 }),
-  pachyrhino: () => buildCeratopsian({ id: 'pachyrhino', S: 1.0, kind: 'rough', colors: { top: rgb(138, 126, 108), belly: rgb(228, 218, 194), dark: rgb(98, 88, 76), boss: rgb(112, 98, 84) }, frill: 1.02, frillColor: 0x9a7e66, frillKnobs: 14, frillSpikes: 4, frillSpikeLen: 0.44, boss: true, browBoss: true }),
-  kentro: () => buildStegoVariant({ id: 'kentro', S: 0.78, kind: 'rough', colors: { top: rgb(150, 118, 66), belly: rgb(232, 218, 182), dark: rgb(110, 84, 46), leg: rgb(128, 98, 54) }, plateH: 0.85, plateW: 0.62, plateCount: 9, plateColors: [0xb8542e, 0xd68344], shoulderSpikes: 1.05, tailSpikeLen: 0.95, spikeColor: 0xeadfc4 }),
-  euoplo: () => buildClubAnky({ id: 'euoplo', S: 0.85, kind: 'armor', colors: { top: rgb(126, 112, 88), belly: rgb(216, 204, 170), dark: rgb(92, 80, 62), leg: rgb(102, 90, 70) }, club: 1.15, spikeLen: 0.3, armorColor: 0x9a8a68, spikeColor: 0xe6d8b8 }),
-  diplo: () => buildSauropod({ id: 'diplo', S: 1.02, bulk: 1.0, kind: 'mottle', colors: { top: rgb(112, 132, 96), belly: rgb(214, 214, 186), dark: rgb(84, 102, 72), leg: rgb(92, 110, 80) }, neckSegs: 8, segLen: 0.98, neckTilt: -0.32, jointTilt: 0.055, headTilt: -0.2, tailSegs: 9, tailLen: 10.5, whip: true, head: 0.7, seat: { y: 5.6, z: 1.2 } }),
-  apato: () => buildSauropod({ id: 'apato', S: 1.05, bulk: 1.25, kind: 'mottle', colors: { top: rgb(120, 112, 98), belly: rgb(222, 214, 190), dark: rgb(86, 78, 68), leg: rgb(100, 92, 78) }, neckSegs: 6, segLen: 1.0, neckTilt: -0.78, jointTilt: 0.11, tailSegs: 8, tailLen: 9.5, whip: true, seat: { y: 5.7, z: 1.15 } }),
-  argentino: () => buildSauropod({ id: 'argentino', S: 1.32, bulk: 1.38, kind: 'mottle', colors: { top: rgb(142, 130, 104), belly: rgb(226, 216, 190), dark: rgb(100, 90, 70), leg: rgb(112, 100, 80) }, neckSegs: 7, segLen: 1.08, neckTilt: -1.0, jointTilt: 0.1, tailSegs: 8, tailLen: 9.0, seat: { y: 5.4, z: 1.25 } }),
+  edmonto: () => buildTheropod({ id: 'edmonto', S: 2.15, bulk: 1.2, kind: 'stripes', colors: { top: rgb(112, 132, 116), belly: rgb(232, 224, 200), dark: rgb(78, 98, 86) }, neckTilt: 0.5, neck: 1.25, neckSegs: 3, head: 0.72, beak: true, armLen: 0.65, clawLen: 0.1, tailSegs: 6, girth: 0.82 }),
+  iguanodon: () => buildTheropod({ id: 'iguanodon', S: 2.0, bulk: 1.22, kind: 'mottle', colors: { top: rgb(112, 128, 86), belly: rgb(226, 220, 190), dark: rgb(78, 94, 60) }, neckTilt: 0.5, neck: 1.15, neckSegs: 3, head: 0.74, beak: true, armLen: 0.62, clawLen: 0.32, clawColor: 0xe6d8b8, tailSegs: 6, girth: 0.82 }),
+  styraco: () => buildCeratopsian({ id: 'styraco', S: 0.92, kind: 'rough', colors: { top: rgb(156, 128, 82), belly: rgb(228, 212, 172), dark: rgb(116, 92, 56) }, frill: 0.92, frillColor: 0xb8543a, frillKnobs: 16, frillSpikes: 6, frillSpikeLen: 0.72, noseHorn: 0.82, browHorns: 0.28, girth: 0.88 }),
+  pachyrhino: () => buildCeratopsian({ id: 'pachyrhino', S: 1.0, kind: 'rough', colors: { top: rgb(138, 126, 108), belly: rgb(228, 218, 194), dark: rgb(98, 88, 76), boss: rgb(112, 98, 84) }, frill: 1.02, frillColor: 0x9a7e66, frillKnobs: 14, frillSpikes: 4, frillSpikeLen: 0.44, boss: true, browBoss: true, girth: 0.88 }),
+  kentro: () => buildStegoVariant({ id: 'kentro', S: 0.78, kind: 'rough', colors: { top: rgb(150, 118, 66), belly: rgb(232, 218, 182), dark: rgb(110, 84, 46), leg: rgb(128, 98, 54) }, plateH: 0.85, plateW: 0.62, plateCount: 9, plateColors: [0xb8542e, 0xd68344], shoulderSpikes: 1.05, tailSpikeLen: 0.95, spikeColor: 0xeadfc4, girth: 0.9 }),
+  euoplo: () => buildClubAnky({ id: 'euoplo', S: 0.85, kind: 'armor', colors: { top: rgb(126, 112, 88), belly: rgb(216, 204, 170), dark: rgb(92, 80, 62), leg: rgb(102, 90, 70) }, club: 1.15, spikeLen: 0.3, armorColor: 0x9a8a68, spikeColor: 0xe6d8b8, girth: 0.9 }),
+  diplo: () => buildSauropod({ id: 'diplo', S: 1.02, bulk: 1.0, kind: 'mottle', colors: { top: rgb(112, 132, 96), belly: rgb(214, 214, 186), dark: rgb(84, 102, 72), leg: rgb(92, 110, 80) }, neckSegs: 8, segLen: 0.98, neckTilt: -0.32, jointTilt: 0.055, headTilt: -0.2, tailSegs: 9, tailLen: 10.5, whip: true, head: 0.7, seat: { y: 5.6, z: 1.2 }, girth: 0.88 }),
+  apato: () => buildSauropod({ id: 'apato', S: 1.05, bulk: 1.25, kind: 'mottle', colors: { top: rgb(120, 112, 98), belly: rgb(222, 214, 190), dark: rgb(86, 78, 68), leg: rgb(100, 92, 78) }, neckSegs: 6, segLen: 1.0, neckTilt: -0.78, jointTilt: 0.11, tailSegs: 8, tailLen: 9.5, whip: true, seat: { y: 5.7, z: 1.15 }, girth: 0.88 }),
+  argentino: () => buildSauropod({ id: 'argentino', S: 1.32, bulk: 1.38, kind: 'mottle', colors: { top: rgb(142, 130, 104), belly: rgb(226, 216, 190), dark: rgb(100, 90, 70), leg: rgb(112, 100, 80) }, neckSegs: 7, segLen: 1.08, neckTilt: -1.0, jointTilt: 0.1, tailSegs: 8, tailLen: 9.0, seat: { y: 5.4, z: 1.25 }, girth: 0.88 }),
   quetzal: () => buildPteraVariant({ id: 'quetzal', S: 1.75, wing: 1.35, kind: 'rough', colors: { top: rgb(172, 146, 112), belly: rgb(240, 230, 208), dark: rgb(128, 104, 78) }, neckLen: 2.1, neckTilt: 0.5, head: 0.82, beakLen: 1.75, crest: 'back', crestLen: 0.8, crestAngle: 0.95, crestColors: { top: rgb(206, 112, 70), belly: rgb(226, 152, 96) }, membrane: 0xd0a67a, flapSpd: 5.4 }),
   dimorpho: () => buildPteraVariant({ id: 'dimorpho', S: 0.58, wing: 1.0, kind: 'rough', colors: { top: rgb(96, 116, 132), belly: rgb(234, 232, 224), dark: rgb(66, 84, 100) }, neckLen: 0.7, neckTilt: 0.7, head: 1.45, beakLen: 0.82, beakColor: 0xe6d2a8, crest: 'small', crestColor: 0xd9642e, teeth: true, tailLen: 1.5, tailSegs: 4, tailVane: true, vaneColor: 0xd9642e, membrane: 0xbcae9c }),
 };
