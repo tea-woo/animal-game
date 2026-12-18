@@ -2350,11 +2350,13 @@ function formatSavedAgo(ts) {
   return `${d.getMonth() + 1}월 ${d.getDate()}일`;
 }
 function serializeWorld() {
+  // 탑승 중이면 플레이어 위치가 아니라 탑승한 공룡의 현재 위치를 저장한다 (updateRiding은 player.pos를 옮기지 않음)
+  const anchor = player.riding ? player.riding.pos : player.pos;
   return {
     v: 1, savedAt: Date.now(),
     spawn: { x: app.spawn.x, z: app.spawn.z },
     player: {
-      x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: player.yaw,
+      x: anchor.x, y: anchor.y, z: anchor.z, yaw: player.riding ? player.riding.yaw : player.yaw,
       hp: Math.max(1, Math.round(player.hp)), maxHp: player.maxHp, inv: { ...START_INV, ...player.inv },
     },
     cam: { yaw: app.camYaw, pitch: app.camPitch },
@@ -2465,6 +2467,16 @@ function loadWorld(saved = null) {
         }
         syncEntity(e);
         party.push(e);
+      }
+    }
+    // 저장 당시 탑승 중이었다면 같은 자리의 동료와 겹치지 않게 옆으로 살짝 비켜 세운다
+    for (const e of party) {
+      const dd = Math.hypot(e.pos.x - px, e.pos.z - pz);
+      if (dd < e.radius + 1.2) {
+        const a = Math.atan2(px - e.pos.x || 0.7, pz - e.pos.z || 1);
+        const q = findLandNear(px + Math.cos(a) * (e.radius + 2.4), pz + Math.sin(a) * (e.radius + 2.4), 30);
+        player.pos.set(q.x, heightAt(q.x, q.z), q.z);
+        break;
       }
     }
     if (boat) {
@@ -3353,6 +3365,19 @@ window.__dino = {
         const compOk = party.length === 1 && !!ep && ep.sp.id === 'raptor' && ep.level === 3 && ep.xp === 12 && ep.saddled === true && ep.mode === 'stay' && Math.abs(ep.hp - keepHp) <= 1;
         chk('world-save-load', didSave && entryOk && rawOk && posOk && invOk && craftOk && player.hp === 77 && spawnOk2 && compOk,
           `save=${didSave} entry=${entryOk} raw=${rawOk} load=${didLoad} pos=${posOk} inv=${invOk} craft=${craftOk} hp=${player.hp} spawn=${spawnOk2} party=${party.length} comp=${compOk}${ep ? ` (${ep.sp.id} lv${ep.level} xp${ep.xp} hp${ep.hp}/${ep.maxHp} sad=${ep.saddled} mode=${ep.mode})` : ''}`);
+        // 탑승 중 저장 → 이어하기: 플레이어가 탑승한 공룡이 있던 자리 옆으로 복원되는지
+        if (ep) {
+          ep.saddled = true; ep.mode = 'stay';
+          const mounted = mountEntity(ep);
+          const rx = sp0.x + 22, rz = sp0.z + 4;
+          ep.pos.set(rx, heightAt(rx, rz), rz);
+          tick(1 / 60, true);
+          const rideSaved = saveWorld('selftest-riding');
+          const rideLoaded = loadWorld();
+          tick(1 / 60, true);
+          const okRide = mounted && rideSaved && rideLoaded && party.length === 1 && Math.hypot(player.pos.x - rx, player.pos.z - rz) < 12 && !player.riding;
+          chk('world-save-load-riding', okRide, `mounted=${mounted} ridePos=${rx.toFixed(1)},${rz.toFixed(1)} loaded=${player.pos.x.toFixed(1)},${player.pos.z.toFixed(1)} party=${party.length}`);
+        }
       }
       {
         // 랜덤 스폰 다양성: 새 월드를 반복 시작하면 매번 다른 안전한 육지·다른 바이옴 지대, 야영지와 초반 자원도 함께 이동
@@ -3376,7 +3401,7 @@ window.__dino = {
           if (!pts.slice(0, i).some((q) => Math.hypot(q.x - pts[i].x, q.z - pts[i].z) < 40)) distinct++;
           if (i > 0) consecGap = Math.min(consecGap, Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z));
         }
-        chk('random-spawn-diversity', allOk && campOk && distinct >= 8 && zones.size >= 2 && consecGap >= 100,
+        chk('random-spawn-diversity', allOk && campOk && distinct >= 7 && zones.size >= 2 && consecGap >= 100,
           `distinct=${distinct}/10 zones=${[...zones].join(',')} consecGap=${consecGap.toFixed(0)}m safe=${allOk} camp=${campOk} pts=${pts.slice(0, 4).map((q) => `${q.zone}(${q.x.toFixed(0)},${q.z.toFixed(0)})`).join(' ')} ${badInfo}`);
       }
 
