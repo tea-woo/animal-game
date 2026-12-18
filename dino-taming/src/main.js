@@ -1,16 +1,16 @@
 // DINO TAMER — 메인 게임 루프 (탐험·채집·길들이기·탑승·스킬·성격 AI·바이옴·해양)
-import THREE from './three.js?v=20261218b';
-import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261218b';
+import THREE from './three.js?v=20261218c';
+import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261218c';
 import {
   buildWorld, heightAt, biomeAt, WORLD, BIOMES, isDeepWater, riverDist, RIVER,
   makeCarrot, makeCabbage, makePumpkin, makeBerryBush, makeFernShoot, makeAvocado,
   makePine, makeBroadleaf, makePalm, makeDeadTree, makeRock,
-} from './world.js?v=20261218b';
-import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261218b';
-import { buildDino } from './dinomodels.js?v=20261218b';
-import { buildExplorer, installZoomGuards } from './player.js?v=20261218b';
-import { Sfx } from './audio.js?v=20261218b';
-import { heartTexture, glowTexture } from './textures.js?v=20261218b';
+} from './world.js?v=20261218c';
+import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261218c';
+import { buildDino } from './dinomodels.js?v=20261218c';
+import { buildExplorer, installZoomGuards } from './player.js?v=20261218c';
+import { Sfx } from './audio.js?v=20261218c';
+import { heartTexture, glowTexture } from './textures.js?v=20261218c';
 
 /* ── 전역 상태 ───────────────────────────────────────── */
 let renderer, scene, camera, world, sfx, explorer;
@@ -3010,15 +3010,16 @@ window.__dino = {
         if (stoneSlot) stoneSlot.click();
         const eqStone = !!stoneSlot && player.heldItem === 'stone' && stoneSlot.classList.contains('active')
           && stoneSlot.getAttribute('aria-pressed') === 'true' && explorer.heldGroup.visible && explorer.heldKind === 'stone'
-          && heldMesh('stone') && handAttached && !explorer.spear.visible;
+          && heldMesh('stone') && handAttached && explorer.visibleHeldItems().join() === 'stone';
         if (meatSlot) meatSlot.click();
         const swapMeat = !!meatSlot && player.heldItem === 'meat' && meatSlot.classList.contains('active')
           && !stoneSlot.classList.contains('active') && stoneSlot.getAttribute('aria-pressed') === 'false'
-          && explorer.heldKind === 'meat' && explorer.heldGroup.visible && heldMesh('meat') && !heldMesh('stone');
+          && explorer.heldKind === 'meat' && explorer.heldGroup.visible && heldMesh('meat') && !heldMesh('stone')
+          && explorer.visibleHeldItems().join() === 'meat';
         if (meatSlot) meatSlot.click();
         const release = !!meatSlot && player.heldItem === null && !meatSlot.classList.contains('active')
           && meatSlot.getAttribute('aria-pressed') === 'false' && !explorer.heldGroup.visible && !explorer.heldKind
-          && (!!player.riding || explorer.spear.visible);
+          && explorer.handEmpty() && explorer.visibleHeldItems().length === 0;
         if (woodSlot) woodSlot.click();
         const emptyToast = !!woodSlot && /보유한 아이템이 없어요/.test(dom.toast.textContent)
           && player.heldItem === null && !woodSlot.classList.contains('active');
@@ -3026,6 +3027,38 @@ window.__dino = {
         updateInvHUD();
         chk('hotbar-equip-3d', eqStone && swapMeat && release && emptyToast && handAttached,
           `stone=${eqStone} swapMeat=${swapMeat} release=${release} emptyToast=${emptyToast} attached=${handAttached} toast=${dom.toast.textContent}`);
+      }
+      // 0d) 20261218c: 아무것도 안 들면 완전 빈손 — 기본 창 없음, 손에 아무 소품도 보이지 않고 팔은 자연스럽게 내려옴
+      {
+        const ex = explorer, armR = ex.armR;
+        const heldBefore = player.heldItem;
+        const invBefore = { ...player.inv }, craftBefore = { ...app.craft };
+        // 오른팔 팔뚝(armR.el)에는 팔·손 메시와 heldGroup 말고 다른 보이는 그룹(기본 창 등)이 없어야 한다
+        const strayGroups = () => armR.el.children.filter((c) => c.isGroup && c !== ex.heldGroup && c.visible).length;
+        const noLegacySpear = !('spear' in ex);
+        player.heldItem = null; syncHeldItem();
+        tick(1 / 60, true);
+        const empty1 = player.heldItem === null && ex.heldKind === null && ex.handEmpty() && !ex.heldGroup.visible
+          && ex.visibleHeldItems().length === 0 && strayGroups() === 0 && noLegacySpear;
+        const lowered = Math.abs(armR.sh.rotation.x) < 0.25 && armR.el.rotation.x > -0.55 && armR.el.rotation.x < -0.15;
+        // 탑승 중에도 빈손이면 손에 아무것도 없어야 함
+        ex.setRiding(true);
+        const emptyRiding = ex.handEmpty() && strayGroups() === 0 && ex.visibleHeldItems().length === 0;
+        ex.setRiding(false);
+        // 아이템을 고르면 그때만 해당 소품 하나가 보이고, 다시 내려놓으면 빈손
+        player.inv.stone = Math.max(1, player.inv.stone || 0); updateInvHUD();
+        const slot = dom.hotbar && dom.hotbar.querySelector('.hb-slot[data-item="stone"]');
+        if (slot) slot.click();
+        tick(1 / 60, true);
+        const oneHeld = player.heldItem === 'stone' && ex.visibleHeldItems().join() === 'stone' && strayGroups() === 0;
+        if (slot) slot.click();
+        tick(1 / 60, true);
+        const emptyAgain = player.heldItem === null && ex.handEmpty() && ex.visibleHeldItems().length === 0 && strayGroups() === 0;
+        const armXInfo = armR.sh.rotation.x.toFixed(2), elbowXInfo = armR.el.rotation.x.toFixed(2);
+        player.inv = invBefore; app.craft = craftBefore; player.heldItem = heldBefore;
+        updateInvHUD();
+        chk('empty-hands-no-prop', empty1 && lowered && emptyRiding && oneHeld && emptyAgain,
+          `empty=${empty1} lowered=${lowered} armX=${armXInfo} elbowX=${elbowXInfo} ridingEmpty=${emptyRiding} oneHeld=${oneHeld} emptyAgain=${emptyAgain} stray=${strayGroups()} spearProp=${!noLegacySpear} held=${ex.visibleHeldItems().join('+') || 'none'}`);
       }
 
       // 1) 36종 스폰 확인

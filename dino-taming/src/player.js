@@ -1,5 +1,5 @@
 // DINO TAMER — 탐험가 플레이어 모델 (걷기·공격·탑승 자세)
-import THREE from './three.js?v=20261218b';
+import THREE from './three.js?v=20261218c';
 
 // iOS Safari는 viewport user-scalable=no를 무시하므로 터치 이벤트 레벨에서 더블탭·핀치 확대를 완전 차단한다.
 // (index.html 인라인 가드 + style.css touch-action + 본 가드의 3중 방어)
@@ -171,17 +171,8 @@ export function buildExplorer() {
   mesh(headG, new THREE.CylinderGeometry(0.13, 0.16, 0.15, 12), HAT, 0, 0.19, 0);
   mesh(headG, new THREE.CylinderGeometry(0.162, 0.162, 0.035, 12), 0x6a4f30, 0, 0.13, 0);
 
-  // 창 (오른손)
-  const spear = new THREE.Group();
-  const shaft = mesh(spear, new THREE.CylinderGeometry(0.022, 0.026, 1.5, 6), 0x8a6a42, 0, 0, 0.25);
-  shaft.rotation.x = Math.PI / 2;
-  const tip = mesh(spear, new THREE.ConeGeometry(0.055, 0.24, 6), 0xe6d8b8, 0, 0, 1.12);
-  tip.rotation.x = Math.PI / 2;
-  const bind = mesh(spear, new THREE.CylinderGeometry(0.032, 0.032, 0.1, 6), 0x4a3424, 0, 0, 0.94);
-  bind.rotation.x = Math.PI / 2;
-  armR.el.add(spear);
-  spear.position.set(0, -0.34, 0.04);
-  spear.rotation.x = 0.5;
+  // (20261218c) 기본 창 제거 — 핫바에서 아무것도 고르지 않으면 오른손에 어떤 소품도 들지 않는 완전 빈손.
+  // 손에 드는 것은 핫바에서 고른 아이템(heldGroup)뿐이다.
 
   // 핫바에서 고른 아이템을 드는 오른손 그룹 (오른팔 팔뚝 그룹의 자식 → 걷기·달리기·휘두르기와 함께 흔들림)
   const heldGroup = new THREE.Group();
@@ -200,19 +191,29 @@ export function buildExplorer() {
   }
 
   const rig = {
-    group, body, torso, headG, legL, legR, armL, armR, spear, heldGroup, heldMeshes,
+    group, body, torso, headG, legL, legR, armL, armR, heldGroup, heldMeshes,
     riding: false, swingT: 0, phase: 0, heldKind: null,
     swing() { this.swingT = 0.34; },
+    // 손에 보이는 소품 목록(핫바에서 고른 아이템만). 기본 창 같은 상시 소품은 없다.
+    visibleHeldItems() {
+      const list = [];
+      for (const name in heldMeshes) if (heldGroup.visible && heldMeshes[name].visible) list.push(name);
+      return list;
+    },
+    // 완전 빈손 여부: 어떤 소품도 보이지 않아야 true
+    handEmpty() {
+      if (heldGroup.visible) return false;
+      for (const name in heldMeshes) if (heldMeshes[name].visible) return false;
+      return true;
+    },
     setHeldItem(kind) {
       const k = kind && heldMeshes[kind] ? kind : null;
       this.heldKind = k;
       for (const name in heldMeshes) heldMeshes[name].visible = (name === k);
       heldGroup.visible = !!k;
-      spear.visible = !this.riding && !k;
     },
     setRiding(on) {
       this.riding = !!on;
-      spear.visible = !on && !this.heldKind;
       if (!on) {
         legL.hip.rotation.set(0, 0, 0); legR.hip.rotation.set(0, 0, 0);
         legL.knee.rotation.x = 0; legR.knee.rotation.x = 0;
@@ -262,21 +263,18 @@ export function buildExplorer() {
         armR.sh.rotation.z = 0.1;
         armR.el.rotation.x = -0.3 - 0.35 * e;
         torso.rotation.y = -0.3 * e;
-        if (p > 0.4 && p < 0.7) spear.rotation.x = 0.5 - 0.45 * e;
-        else spear.rotation.x = 0.5;
       } else if (this.heldKind) {
         // 아이템을 들었을 때는 오른팔을 앞·바깥으로 들어 손에 든 물건이 잘 보이게 (걸음마다 살짝 흔들림)
         armR.sh.rotation.x = -0.34 + s * 0.12 * amp;
         armR.sh.rotation.z = 0.24;
         armR.el.rotation.x = -1.08;
         torso.rotation.y = 0;
-        spear.rotation.x = 0.5;
       } else {
-        armR.sh.rotation.x = 0.28 + s * 0.28 * amp;
+        // 빈손: 왼팔과 대칭으로 자연스럽게 내려 흔들리게 (들고 있지 않을 때는 손에 아무것도 없음)
+        armR.sh.rotation.x = s * 0.55 * amp;
         armR.sh.rotation.z = 0.08;
-        armR.el.rotation.x = -0.85;
+        armR.el.rotation.x = -0.35 - Math.max(0, -s) * 0.4 * amp;
         torso.rotation.y = 0;
-        spear.rotation.x = 0.5;
       }
     },
   };
