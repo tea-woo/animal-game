@@ -10,7 +10,7 @@
 <meta name="description" content="DINO TAMER — 선사시대 공룡·익룡·해양생물을 길들이고 타고 다니는 3D 오픈 월드 모바일 게임" />
 <title>DINO TAMER · 3D 공룡 길들이기</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦖</text></svg>" />
-<link rel="stylesheet" href="./style.css?v=20261218a" />
+<link rel="stylesheet" href="./style.css?v=20261218b" />
 <script>
 // iOS Safari 더블탭·핀치 확대 1차 방어선 (모듈 로드 전부터 즉시 차단)
 (function () {
@@ -76,15 +76,15 @@
     <div id="toast" class="hidden"></div>
     <div id="ride-chip" class="hidden"></div>
 
-    <!-- 하단 핫바: 소지 자원·도구 (참고 사진처럼 화면 맨 아래 가운데) -->
-    <div id="hotbar" aria-label="소지품 핫바">
-      <div class="hb-slot" data-item="meat" title="고기" aria-label="고기"><span class="hb-ico">🥩</span><b class="hb-num" id="res-meat">8</b></div>
-      <div class="hb-slot" data-item="fish" title="생선" aria-label="생선"><span class="hb-ico">🐟</span><b class="hb-num" id="res-fish">8</b></div>
-      <div class="hb-slot" data-item="plant" title="채소" aria-label="채소"><span class="hb-ico">🥬</span><b class="hb-num" id="res-plant">10</b></div>
-      <div class="hb-slot" data-item="wood" title="목재" aria-label="목재"><span class="hb-ico">🪵</span><b class="hb-num" id="res-wood">0</b></div>
-      <div class="hb-slot" data-item="stone" title="돌" aria-label="돌"><span class="hb-ico">🪨</span><b class="hb-num" id="res-stone">0</b></div>
-      <div class="hb-slot" data-item="saddle" title="안장" aria-label="안장"><span class="hb-ico">🐴</span><b class="hb-num" id="res-saddle">0</b></div>
-      <div class="hb-slot tool hidden" id="hb-axe" data-item="axe" title="돌도끼" aria-label="돌도끼"><span class="hb-ico">🪓</span><b class="hb-num" id="res-axe">1</b></div>
+    <!-- 하단 핫바: 소지 자원·도구 (참고 사진처럼 화면 맨 아래 가운데) · 터치하면 손에 들고 다시 누르면 내려놓는다 -->
+    <div id="hotbar" role="toolbar" aria-label="소지품 핫바">
+      <button type="button" class="hb-slot" data-item="meat" title="고기" aria-label="고기" aria-pressed="false"><span class="hb-key" aria-hidden="true">1</span><span class="hb-ico">🥩</span><b class="hb-num" id="res-meat">8</b></button>
+      <button type="button" class="hb-slot" data-item="fish" title="생선" aria-label="생선" aria-pressed="false"><span class="hb-key" aria-hidden="true">2</span><span class="hb-ico">🐟</span><b class="hb-num" id="res-fish">8</b></button>
+      <button type="button" class="hb-slot" data-item="plant" title="채소" aria-label="채소" aria-pressed="false"><span class="hb-key" aria-hidden="true">3</span><span class="hb-ico">🥬</span><b class="hb-num" id="res-plant">10</b></button>
+      <button type="button" class="hb-slot" data-item="wood" title="목재" aria-label="목재" aria-pressed="false"><span class="hb-key" aria-hidden="true">4</span><span class="hb-ico">🪵</span><b class="hb-num" id="res-wood">0</b></button>
+      <button type="button" class="hb-slot" data-item="stone" title="돌" aria-label="돌" aria-pressed="false"><span class="hb-key" aria-hidden="true">5</span><span class="hb-ico">🪨</span><b class="hb-num" id="res-stone">0</b></button>
+      <button type="button" class="hb-slot" data-item="saddle" title="안장" aria-label="안장" aria-pressed="false"><span class="hb-key" aria-hidden="true">6</span><span class="hb-ico">🐴</span><b class="hb-num" id="res-saddle">0</b></button>
+      <button type="button" class="hb-slot tool hidden" id="hb-axe" data-item="axe" title="돌도끼" aria-label="돌도끼" aria-pressed="false"><span class="hb-key" aria-hidden="true">7</span><span class="hb-ico">🪓</span><b class="hb-num" id="res-axe">1</b></button>
     </div>
 
     <!-- 가상 조이스틱 -->
@@ -201,6 +201,6 @@
   <div id="flash"></div>
   <div id="fatal" class="hidden"><div><b>게임을 불러오지 못했어요</b><p id="fatal-msg"></p><button id="fatal-retry" type="button">다시 시도</button></div></div>
 </div>
-<script type="module" src="./src/main.js?v=20261218a"></script>
+<script type="module" src="./src/main.js?v=20261218b"></script>
 </body>
 </html>

@@ -1,16 +1,16 @@
 // DINO TAMER — 메인 게임 루프 (탐험·채집·길들이기·탑승·스킬·성격 AI·바이옴·해양)
-import THREE from './three.js?v=20261218a';
-import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261218a';
+import THREE from './three.js?v=20261218b';
+import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261218b';
 import {
   buildWorld, heightAt, biomeAt, WORLD, BIOMES, isDeepWater, riverDist, RIVER,
   makeCarrot, makeCabbage, makePumpkin, makeBerryBush, makeFernShoot, makeAvocado,
   makePine, makeBroadleaf, makePalm, makeDeadTree, makeRock,
-} from './world.js?v=20261218a';
-import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261218a';
-import { buildDino } from './dinomodels.js?v=20261218a';
-import { buildExplorer, installZoomGuards } from './player.js?v=20261218a';
-import { Sfx } from './audio.js?v=20261218a';
-import { heartTexture, glowTexture } from './textures.js?v=20261218a';
+} from './world.js?v=20261218b';
+import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261218b';
+import { buildDino } from './dinomodels.js?v=20261218b';
+import { buildExplorer, installZoomGuards } from './player.js?v=20261218b';
+import { Sfx } from './audio.js?v=20261218b';
+import { heartTexture, glowTexture } from './textures.js?v=20261218b';
 
 /* ── 전역 상태 ───────────────────────────────────────── */
 let renderer, scene, camera, world, sfx, explorer;
@@ -27,7 +27,7 @@ const START_INV = { meat: 8, fish: 8, plant: 10, wood: 0, stone: 1 };
 const player = {
   pos: new THREE.Vector3(0, heightAt(0, 6), 6), yaw: Math.PI, hp: 100, maxHp: 100,
   riding: null, boat: null, flying: false, alt: 0, swim: false, gait: 0, stepT: 0, dustT: 0, sprinting: false,
-  inv: { ...START_INV }, selFood: 'meat',
+  inv: { ...START_INV }, selFood: 'meat', heldItem: null,
   dashT: 0, dashSpeed: 0, dashHit: null, dashDmg: 0, dashCd: 0, dashKnock: 0, dashStun: 0,
   areaHitAt: 0, areaHit: null,
 };
@@ -1665,6 +1665,52 @@ function updateButtonCooldowns() {
     dom.rbSkill.classList.remove('on-cd');
   }
 }
+/* ── 핫바 아이템 들기 (20261218b) ─────────────────────── */
+const HELD_LABELS = {
+  meat: '🥩 고기', fish: '🐟 생선', plant: '🥬 채소', wood: '🪵 목재',
+  stone: '🪨 돌', saddle: '🐴 안장', axe: '🪓 돌도끼',
+};
+function isHeldKind(kind) { return typeof kind === 'string' && Object.prototype.hasOwnProperty.call(HELD_LABELS, kind); }
+function heldItemCount(kind) {
+  if (kind === 'saddle') return app.craft.saddle || 0;
+  if (kind === 'axe') return app.craft.axe || 0;
+  if (isHeldKind(kind)) return player.inv[kind] || 0;
+  return 0;
+}
+// 선택 상태·수량 0 자동 해제·오른손 3D 소품을 한곳에서 동기화
+function syncHeldItem() {
+  if (player.heldItem && (!isHeldKind(player.heldItem) || heldItemCount(player.heldItem) <= 0)) player.heldItem = null;
+  if (explorer && explorer.setHeldItem) explorer.setHeldItem(player.heldItem || null);
+  if (dom.hotbar) {
+    for (const slot of dom.hotbar.querySelectorAll('.hb-slot')) {
+      const on = !!player.heldItem && slot.dataset.item === player.heldItem;
+      slot.classList.toggle('active', on);
+      slot.classList.toggle('selected', on);
+      slot.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  }
+}
+// 슬롯 터치: 빈손 → 들기, 같은 슬롯 재터치 → 내려놓기, 수량 0이면 토스트만
+function equipItem(kind) {
+  if (app.screen !== 'play' || !isHeldKind(kind)) return false;
+  if (player.heldItem === kind) {
+    player.heldItem = null;
+    syncHeldItem();
+    sfx?.click();
+    saveWorld('held');
+    return 'unequipped';
+  }
+  if (heldItemCount(kind) <= 0) {
+    toast('보유한 아이템이 없어요');
+    sfx?.deny();
+    return 'empty';
+  }
+  player.heldItem = kind;
+  syncHeldItem();
+  sfx?.click();
+  saveWorld('held');
+  return 'equipped';
+}
 function updateInvHUD() {
   const set = (el, v) => { if (el) el.textContent = v; };
   set(dom.resMeat, player.inv.meat);
@@ -1685,6 +1731,8 @@ function updateInvHUD() {
       slot.classList.toggle('zero', v <= 0);
     }
   }
+  // 수량이 0이 된 선택 아이템은 자동으로 빈손 복귀
+  syncHeldItem();
   if (dom.craftOpen && app.craftOpen) renderCraft();
 }
 function updatePartyCount() { dom.partyCount.textContent = party.length; }
@@ -2358,6 +2406,7 @@ function serializeWorld() {
     player: {
       x: anchor.x, y: anchor.y, z: anchor.z, yaw: player.riding ? player.riding.yaw : player.yaw,
       hp: Math.max(1, Math.round(player.hp)), maxHp: player.maxHp, inv: { ...START_INV, ...player.inv },
+      heldItem: player.heldItem || null,
     },
     cam: { yaw: app.camYaw, pitch: app.camPitch },
     craft: { saddle: app.craft.saddle || 0, axe: app.craft.axe || 0 },
@@ -2419,6 +2468,9 @@ function teardownPlayState() {
   for (const f of foods) f.dead = true;
   closeInteract(); if (app.craftOpen) closeCraft(); if (app.partyPanelOpen) closeParty();
   app.skillCd = {}; app.lastSkill = null; focus = null;
+  player.heldItem = null;
+  if (explorer && explorer.setHeldItem) explorer.setHeldItem(null);
+  syncHeldItem();
   input.sprintBtn = false; input.sprintKey = false; input.jx = 0; input.jy = 0; input.joyActive = false;
   refreshSprintBtn();
 }
@@ -2438,6 +2490,7 @@ function loadWorld(saved = null) {
     player.swim = heightAt(px, pz) < WORLD.waterY - 0.85;
     player.flying = false; player.alt = 0; player.riding = null; player.boat = null;
     app.craft = { saddle: Math.max(0, Math.round((d.craft && d.craft.saddle) || 0)), axe: d.craft && d.craft.axe ? 1 : 0 };
+    player.heldItem = isHeldKind(p.heldItem) && heldItemCount(p.heldItem) > 0 ? p.heldItem : null;
     app.best = d.best && typeof d.best === 'object' ? { ...d.best } : {};
     app.camYaw = isFinite(d.cam && d.cam.yaw) ? d.cam.yaw : player.yaw;
     app.camPitch = isFinite(d.cam && d.cam.pitch) ? clamp(d.cam.pitch, 0.05, 1.15) : 0.27;
@@ -2521,7 +2574,8 @@ function newWorld() {
   if (app.screen === 'play') teardownPlayState();
   applySpawnToWorld(sp);
   player.inv = { ...START_INV };
-  player.hp = player.maxHp;
+  player.hp = player.maxHp; player.heldItem = null;
+  if (explorer && explorer.setHeldItem) explorer.setHeldItem(null);
   player.flying = false; player.alt = 0; player.swim = false; player.riding = null; player.boat = null;
   player.dashT = 0; player.areaHit = null;
   app.craft = { saddle: 0, axe: 0 };
@@ -2691,6 +2745,18 @@ function bindUI() {
   bindTap(dom.btnWorld, () => continueWorld());
   bindTap(dom.btnSprint, () => toggleSprint());
   refreshSprintBtn();
+  // 하단 핫바: 슬롯 터치로 손에 들기/내려놓기. 탭이 조이스틱·3D 화면으로 새지 않게 전파를 막는다.
+  if (dom.hotbar) {
+    dom.hotbar.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); sfx.unlock(); });
+    dom.hotbar.addEventListener('pointerup', (ev) => { ev.stopPropagation(); });
+    dom.hotbar.addEventListener('pointercancel', (ev) => { ev.stopPropagation(); });
+    dom.hotbar.addEventListener('contextmenu', (ev) => ev.preventDefault());
+    dom.hotbar.addEventListener('click', (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      const slot = ev.target && ev.target.closest ? ev.target.closest('.hb-slot') : null;
+      if (slot) equipItem(slot.dataset.item);
+    });
+  }
   bindTap(dom.btnMute, () => {
     sfx.unlock();
     sfx.setMuted(!sfx.muted);
@@ -2830,6 +2896,7 @@ const debug = {
   throwFood, pressAttack, pressBond, useSkill, mountEntity, dismount,
   feedEntity, openInteract, closeInteract, pickAt, boardBoat, leaveBoat, callBoat, get boat() { return boat; },
   nodes, hitNode, craftItem, openCraft, closeCraft, collectPickup, onTapTarget, attackTarget,
+  equipItem, syncHeldItem, updateInvHUD, get heldItem() { return player.heldItem; },
   get craft() { return app.craft; },
   addCompanion(spId, x, z) {
     const sp = SPECIES[spId];
@@ -2863,7 +2930,7 @@ window.__dino = {
   state() {
     return {
       ready: app.ready, screen: app.screen, time: +app.time.toFixed(2), biome: app.biomeId,
-      player: { x: +player.pos.x.toFixed(2), y: +player.pos.y.toFixed(2), z: +player.pos.z.toFixed(2), hp: player.hp, riding: player.riding ? player.riding.sp.id : null, flying: player.flying, alt: +player.alt.toFixed(2), swim: player.swim, inv: { ...player.inv }, yaw: +player.yaw.toFixed(2) },
+      player: { x: +player.pos.x.toFixed(2), y: +player.pos.y.toFixed(2), z: +player.pos.z.toFixed(2), hp: player.hp, riding: player.riding ? player.riding.sp.id : null, flying: player.flying, alt: +player.alt.toFixed(2), swim: player.swim, inv: { ...player.inv }, yaw: +player.yaw.toFixed(2), heldItem: player.heldItem || null },
       party: party.map((e) => ({ id: e.sp.id, name: e.sp.name, mode: e.mode })),
       wildCount: wilds.length, wildSpecies: [...new Set(wilds.map((w) => w.sp.id))].sort(),
       focus: focus ? { id: focus.sp.id, name: focus.sp.name, tame: Math.round(focus.tame), hp: focus.hp, temper: focus.sp.temper, exhausted: focus.exhausted, state: focus.state } : null,
@@ -2921,6 +2988,44 @@ window.__dino = {
         const atBottom = r.bottom <= innerHeight + 0.5 && r.bottom > innerHeight - 70 && r.top > innerHeight * 0.72;
         chk('hotbar-bottom', !!hb && slots.length >= 6 && !inTopLeft && centered && atBottom && !ov(r, rj) && !ov(r, rs) && !document.getElementById('res-chip'),
           `slots=${slots.length} center=${centered} bottom=${atBottom} joyOv=${ov(r, rj)} sprOv=${ov(r, rs)} rect=${r.left | 0},${r.top | 0},${r.right | 0},${r.bottom | 0} vp=${innerWidth}x${innerHeight}`);
+      }
+      // 0c) 20261218b: 핫바 슬롯 탭 → 선택 강조 + 오른손에 3D 아이템 들기, 재탭 → 해제, 0개 슬롯 → 가벼운 토스트
+      {
+        const hb = document.getElementById('hotbar');
+        const stoneSlot = hb && hb.querySelector('.hb-slot[data-item="stone"]');
+        const meatSlot = hb && hb.querySelector('.hb-slot[data-item="meat"]');
+        const woodSlot = hb && hb.querySelector('.hb-slot[data-item="wood"]');
+        const keepInv = { ...player.inv }, keepCraft = { ...app.craft }, keepHeld = player.heldItem;
+        player.inv.stone = Math.max(1, player.inv.stone || 0);
+        player.inv.meat = Math.max(1, player.inv.meat || 0);
+        player.inv.wood = 0;
+        app.craft = { ...app.craft };
+        player.heldItem = null;
+        updateInvHUD();
+        const heldMesh = (k) => {
+          const m = explorer && explorer.heldMeshes && explorer.heldMeshes[k];
+          return !!(m && m.visible && m.children.length > 0);
+        };
+        const handAttached = !!(explorer && explorer.heldGroup && explorer.armR && explorer.armR.el && explorer.heldGroup.parent === explorer.armR.el);
+        if (stoneSlot) stoneSlot.click();
+        const eqStone = !!stoneSlot && player.heldItem === 'stone' && stoneSlot.classList.contains('active')
+          && stoneSlot.getAttribute('aria-pressed') === 'true' && explorer.heldGroup.visible && explorer.heldKind === 'stone'
+          && heldMesh('stone') && handAttached && !explorer.spear.visible;
+        if (meatSlot) meatSlot.click();
+        const swapMeat = !!meatSlot && player.heldItem === 'meat' && meatSlot.classList.contains('active')
+          && !stoneSlot.classList.contains('active') && stoneSlot.getAttribute('aria-pressed') === 'false'
+          && explorer.heldKind === 'meat' && explorer.heldGroup.visible && heldMesh('meat') && !heldMesh('stone');
+        if (meatSlot) meatSlot.click();
+        const release = !!meatSlot && player.heldItem === null && !meatSlot.classList.contains('active')
+          && meatSlot.getAttribute('aria-pressed') === 'false' && !explorer.heldGroup.visible && !explorer.heldKind
+          && (!!player.riding || explorer.spear.visible);
+        if (woodSlot) woodSlot.click();
+        const emptyToast = !!woodSlot && /보유한 아이템이 없어요/.test(dom.toast.textContent)
+          && player.heldItem === null && !woodSlot.classList.contains('active');
+        player.inv = { ...keepInv }; app.craft = { ...keepCraft }; player.heldItem = keepHeld;
+        updateInvHUD();
+        chk('hotbar-equip-3d', eqStone && swapMeat && release && emptyToast && handAttached,
+          `stone=${eqStone} swapMeat=${swapMeat} release=${release} emptyToast=${emptyToast} attached=${handAttached} toast=${dom.toast.textContent}`);
       }
 
       // 1) 36종 스폰 확인
@@ -3339,6 +3444,7 @@ window.__dino = {
         const sp0 = { x: app.spawn.x, z: app.spawn.z };
         player.inv.meat = 37; player.inv.fish = 21; player.inv.plant = 33; player.inv.wood = 14; player.inv.stone = 9;
         app.craft.saddle = 2; app.craft.axe = 1;
+        player.heldItem = 'meat'; syncHeldItem();
         const comp = debug.addCompanion('raptor', sp0.x + 4, sp0.z + 8);
         comp.level = 3; comp.xp = 12; comp.saddled = true; comp.mode = 'stay';
         comp.maxHp = eMaxHp(comp); comp.hp = Math.round(comp.maxHp * 0.8);
@@ -3349,9 +3455,10 @@ window.__dino = {
         const didSave = saveWorld('selftest');
         const entryOk = !!dom.btnWorld && !dom.btnWorld.disabled && /공룡 1마리/.test(dom.worldNote.textContent) && /저장/.test(dom.worldNote.textContent);
         const raw = readSave();
-        const rawOk = !!raw && raw.party.length === 1 && raw.player.inv.meat === 37 && raw.spawn.x === sp0.x && raw.boat && isFinite(raw.boat.x);
+        const rawOk = !!raw && raw.party.length === 1 && raw.player.inv.meat === 37 && raw.player.heldItem === 'meat' && raw.spawn.x === sp0.x && raw.boat && isFinite(raw.boat.x);
         // 상태 망가뜨리기
         player.inv.meat = 0; player.inv.wood = 0; app.craft.saddle = 0; app.craft.axe = 0; player.hp = 10;
+        player.heldItem = null; syncHeldItem();
         debug.removeCompanion(comp);
         app.spawn.x = 12345; app.spawn.z = -12345;
         player.pos.set(sp0.x + 300, 0, sp0.z + 300);
@@ -3361,10 +3468,11 @@ window.__dino = {
         const posOk = didLoad && Math.hypot(player.pos.x - savedPos.x, player.pos.z - savedPos.z) < 0.6;
         const invOk = player.inv.meat === 37 && player.inv.fish === 21 && player.inv.plant === 33 && player.inv.wood === 14 && player.inv.stone === 9;
         const craftOk = app.craft.saddle === 2 && app.craft.axe === 1;
+        const heldOk = player.heldItem === 'meat' && explorer.heldKind === 'meat' && explorer.heldGroup.visible;
         const spawnOk2 = Math.hypot(app.spawn.x - sp0.x, app.spawn.z - sp0.z) < 0.01;
         const compOk = party.length === 1 && !!ep && ep.sp.id === 'raptor' && ep.level === 3 && ep.xp === 12 && ep.saddled === true && ep.mode === 'stay' && Math.abs(ep.hp - keepHp) <= 1;
-        chk('world-save-load', didSave && entryOk && rawOk && posOk && invOk && craftOk && player.hp === 77 && spawnOk2 && compOk,
-          `save=${didSave} entry=${entryOk} raw=${rawOk} load=${didLoad} pos=${posOk} inv=${invOk} craft=${craftOk} hp=${player.hp} spawn=${spawnOk2} party=${party.length} comp=${compOk}${ep ? ` (${ep.sp.id} lv${ep.level} xp${ep.xp} hp${ep.hp}/${ep.maxHp} sad=${ep.saddled} mode=${ep.mode})` : ''}`);
+        chk('world-save-load', didSave && entryOk && rawOk && posOk && invOk && craftOk && heldOk && player.hp === 77 && spawnOk2 && compOk,
+          `save=${didSave} entry=${entryOk} raw=${rawOk} load=${didLoad} pos=${posOk} inv=${invOk} craft=${craftOk} held=${heldOk} hp=${player.hp} spawn=${spawnOk2} party=${party.length} comp=${compOk}${ep ? ` (${ep.sp.id} lv${ep.level} xp${ep.xp} hp${ep.hp}/${ep.maxHp} sad=${ep.saddled} mode=${ep.mode})` : ''}`);
         // 탑승 중 저장 → 이어하기: 플레이어가 탑승한 공룡이 있던 자리 옆으로 복원되는지
         if (ep) {
           ep.saddled = true; ep.mode = 'stay';

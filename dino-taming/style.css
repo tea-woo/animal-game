@@ -175,26 +175,52 @@ button { font-family: inherit; color: inherit; }
   position: absolute; left: 50%; transform: translateX(-50%);
   bottom: calc(var(--sab) + 10px);
   display: flex; align-items: center; justify-content: center; gap: var(--hbg);
-  z-index: 5; pointer-events: none;
+  z-index: 12; pointer-events: auto; touch-action: manipulation;
 }
 .hb-slot {
   position: relative; flex: none; width: var(--hb); height: var(--hb);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  padding: 2px 0 3px; border-radius: 9px;
+  margin: 0; padding: 2px 0 3px; border-radius: 9px;
+  appearance: none; -webkit-appearance: none; font-family: inherit; color: inherit;
   background: linear-gradient(180deg, rgba(34, 46, 34, 0.74), rgba(10, 16, 10, 0.84));
   border: 1.5px solid rgba(255, 240, 200, 0.38);
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.18);
   backdrop-filter: blur(6px);
-  transition: opacity 0.2s, border-color 0.2s;
+  cursor: pointer; pointer-events: auto; touch-action: manipulation;
+  transition: opacity 0.2s, border-color 0.2s, transform 0.16s ease-out, box-shadow 0.16s, background 0.16s;
 }
-.hb-slot .hb-ico { font-size: calc(var(--hb) * 0.46); line-height: 1; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.75)); }
+.hb-slot .hb-ico { font-size: calc(var(--hb) * 0.46); line-height: 1; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.75)); transition: transform 0.16s; }
 .hb-slot .hb-num {
   font-size: calc(var(--hb) * 0.3); font-weight: 900; line-height: 1.1; margin-top: 1px;
   color: #ffe6ae; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); font-variant-numeric: tabular-nums;
 }
+.hb-slot .hb-key {
+  position: absolute; top: -5px; left: -4px; z-index: 2;
+  min-width: 11px; height: 11px; padding: 0 2px; border-radius: 6px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: clamp(7px, calc(var(--hb) * 0.28), 10px); font-weight: 900; line-height: 1;
+  color: #ffe6ae; background: rgba(12, 20, 12, 0.94);
+  border: 1px solid rgba(255, 225, 160, 0.5); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+  font-variant-numeric: tabular-nums; pointer-events: none;
+}
 .hb-slot.zero { opacity: 0.48; }
 .hb-slot.zero .hb-num { color: rgba(255, 255, 255, 0.78); }
 .hb-slot.tool { border-color: rgba(255, 205, 110, 0.62); background: linear-gradient(180deg, rgba(66, 46, 22, 0.8), rgba(24, 16, 8, 0.88)); }
+.hb-slot:active { transform: translateY(0) scale(0.93); }
+.hb-slot:focus-visible { outline: 2px solid #ffe6ae; outline-offset: 2px; }
+.hb-slot.active, .hb-slot.selected {
+  z-index: 3; opacity: 1;
+  transform: translateY(-4px) scale(1.07);
+  border-color: #ffd36a;
+  background: linear-gradient(180deg, rgba(104, 78, 34, 0.96), rgba(40, 26, 10, 0.96));
+  box-shadow: 0 0 0 2px rgba(255, 210, 110, 0.36), 0 0 15px rgba(255, 184, 72, 0.8),
+    0 7px 15px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.36);
+}
+.hb-slot.active:active, .hb-slot.selected:active { transform: translateY(-3px) scale(1.01); }
+.hb-slot.active .hb-ico, .hb-slot.selected .hb-ico { transform: scale(1.1); }
+.hb-slot.active .hb-key, .hb-slot.selected .hb-key { background: #ffd36a; color: #3a2307; border-color: #fff3c4; }
+/* 핫바 터치가 조이스틱·3D 화면 탭으로 새지 않도록 다른 HUD보다 위에 둔다 */
+#hud #hotbar { pointer-events: auto; }
 
 /* ── 탑승 중 최소 조작 ─────────────────────────── */
 #ride-bar {
