@@ -10,7 +10,7 @@
 <meta name="description" content="DINO TAMER — 선사시대 공룡·익룡·해양생물을 길들이고 타고 다니는 3D 오픈 월드 모바일 게임" />
 <title>DINO TAMER · 3D 공룡 길들이기</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦖</text></svg>" />
-<link rel="stylesheet" href="./style.css?v=20261217c" />
+<link rel="stylesheet" href="./style.css?v=20261218a" />
 <script>
 // iOS Safari 더블탭·핀치 확대 1차 방어선 (모듈 로드 전부터 즉시 차단)
 (function () {
@@ -168,7 +168,23 @@
         <div class="scard"><b>🌾🌴🌋🏜️❄️🌊 7개 바이옴 대륙 탐험</b><span>1.6km×1.6km 광활한 대륙과 깊은 바다·강! 당근·양배추·호박·열매·아보카도·고사리를 채집해 먹이를 보충하고 🏃 달리기로 질주하세요.</span></div>
       </div>
       <div class="species-strip" id="start-species"></div>
-      <button id="btn-start" type="button">모험 시작 ▶</button>
+      <!-- 시작 메뉴: 왼쪽 ▶ 플레이(새 월드·매번 다른 스폰) / 오른쪽 🌍 내 월드(저장 이어하기) -->
+      <div class="start-actions">
+        <div class="sa-col">
+          <button id="btn-start" class="start-btn play" type="button">
+            <span class="sa-main"><em class="sa-ico">▶</em><b class="sa-t">플레이</b></span>
+            <span class="sa-sub">새 월드 · 매번 다른 스폰</span>
+          </button>
+          <p class="sa-note" id="play-note">새로운 곳에서 야영지를 차려요</p>
+        </div>
+        <div class="sa-col">
+          <button id="btn-world" class="start-btn world" type="button">
+            <span class="sa-main"><em class="sa-ico">🌍</em><b class="sa-t">내 월드</b></span>
+            <span class="sa-sub">저장한 월드 이어하기</span>
+          </button>
+          <p class="sa-note" id="world-note">아직 저장된 월드가 없어요!</p>
+        </div>
+      </div>
       <p class="start-foot">왼쪽 조이스틱 이동 · 드래그 카메라 · 대상 탭 상호작용 · 🔨 상단 제작 (PC: WASD / Space 공격 / E 교감 / F 스킬 / Q 탑승 / C 제작)</p>
     </div>
   </div>
@@ -185,6 +201,6 @@
   <div id="flash"></div>
   <div id="fatal" class="hidden"><div><b>게임을 불러오지 못했어요</b><p id="fatal-msg"></p><button id="fatal-retry" type="button">다시 시도</button></div></div>
 </div>
-<script type="module" src="./src/main.js?v=20261217c"></script>
+<script type="module" src="./src/main.js?v=20261218a"></script>
 </body>
 </html>

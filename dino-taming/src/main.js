@@ -1,16 +1,16 @@
 // DINO TAMER — 메인 게임 루프 (탐험·채집·길들이기·탑승·스킬·성격 AI·바이옴·해양)
-import THREE from './three.js?v=20261217c';
-import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261217c';
+import THREE from './three.js?v=20261218a';
+import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261218a';
 import {
   buildWorld, heightAt, biomeAt, WORLD, BIOMES, isDeepWater, riverDist, RIVER,
   makeCarrot, makeCabbage, makePumpkin, makeBerryBush, makeFernShoot, makeAvocado,
   makePine, makeBroadleaf, makePalm, makeDeadTree, makeRock,
-} from './world.js?v=20261217c';
-import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261217c';
-import { buildDino } from './dinomodels.js?v=20261217c';
-import { buildExplorer, installZoomGuards } from './player.js?v=20261217c';
-import { Sfx } from './audio.js?v=20261217c';
-import { heartTexture, glowTexture } from './textures.js?v=20261217c';
+} from './world.js?v=20261218a';
+import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261218a';
+import { buildDino } from './dinomodels.js?v=20261218a';
+import { buildExplorer, installZoomGuards } from './player.js?v=20261218a';
+import { Sfx } from './audio.js?v=20261218a';
+import { heartTexture, glowTexture } from './textures.js?v=20261218a';
 
 /* ── 전역 상태 ───────────────────────────────────────── */
 let renderer, scene, camera, world, sfx, explorer;
@@ -20,11 +20,14 @@ const app = {
   camYaw: Math.PI, camPitch: 0.27, camFollowPause: 0, shake: 0,
   skillCd: {}, lastSkill: null, best: {}, partyPanelOpen: false, toastT: 0, debugInput: null,
   craftOpen: false, craft: { saddle: 0, axe: 0 },
+  // 20261218a: 매 게임 랜덤 스폰 지점 · 월드 자동 저장
+  spawn: { x: 0, z: 0, zone: 'camp', biome: 'plains' }, saveT: 0, lastSaveAt: 0,
 };
+const START_INV = { meat: 8, fish: 8, plant: 10, wood: 0, stone: 1 };
 const player = {
   pos: new THREE.Vector3(0, heightAt(0, 6), 6), yaw: Math.PI, hp: 100, maxHp: 100,
   riding: null, boat: null, flying: false, alt: 0, swim: false, gait: 0, stepT: 0, dustT: 0, sprinting: false,
-  inv: { meat: 8, fish: 8, plant: 10, wood: 0, stone: 1 }, selFood: 'meat',
+  inv: { ...START_INV }, selFood: 'meat',
   dashT: 0, dashSpeed: 0, dashHit: null, dashDmg: 0, dashCd: 0, dashKnock: 0, dashStun: 0,
   areaHitAt: 0, areaHit: null,
 };
@@ -101,6 +104,7 @@ function addXp(e, amt) {
     spawnFloat(e.pos.x, dinoTopY(e) + 0.7, e.pos.z, `레벨업! Lv.${e.level}`, 'love');
     toast(`✨ ${e.sp.name} 레벨업! Lv.${e.level} — 최대 체력·공격력·속도가 올랐다!`, 2.8);
     sfx.tame();
+    saveWorld('levelup');
   }
 }
 
@@ -230,28 +234,28 @@ function syncEntity(e) {
 }
 
 /* ── 야생 스폰 (1,600m 대륙 · 바이옴별 무리 배치) ─────── */
+  // 20261218a: 사용자 요청 "공룡들 조금만 스폰되게" — 151마리 → 54마리(약 36%)로 축소, 36종 모두 최소 1마리 유지
 const SPAWN_PLAN = [
-  // 초원
-  ['raptor', 5, 'plains'], ['trike', 5, 'plains'], ['para', 5, 'plains'], ['pachy', 3, 'plains'],
-  ['brachio', 4, 'plains'], ['allosaurus', 4, 'plains'], ['deinonychus', 4, 'plains'], ['compy', 5, 'plains'],
-  ['styraco', 4, 'plains'], ['iguanodon', 4, 'plains'], ['diplo', 4, 'plains'],
-  // 정글
-  ['stego', 4, 'jungle'], ['anky', 4, 'jungle'], ['dilo', 4, 'jungle'], ['baryonyx', 3, 'jungle'],
-  ['giganotosaurus', 2, 'jungle'], ['apato', 3, 'jungle'],
-  // 화산
-  ['rex', 3, 'volcano'], ['spino', 3, 'volcano'], ['dilo', 2, 'volcano'],
-  // 사막
-  ['carnotaurus', 4, 'desert'], ['pachy', 2, 'desert'], ['dilo', 2, 'desert'], ['kentro', 3, 'desert'],
-  ['euoplo', 3, 'desert'], ['galli', 3, 'desert'], ['oviraptor', 3, 'desert'], ['argentino', 2, 'desert'], ['para', 2, 'desert'],
-  // 설원
-  ['utahraptor', 4, 'snow'], ['therizino', 3, 'snow'], ['edmonto', 4, 'snow'], ['pachyrhino', 3, 'snow'],
-  ['anky', 2, 'snow'], ['para', 2, 'snow'],
-  // 하늘 (해안·바다 상공)
-  ['ptera', 4, 'sky'], ['quetzal', 3, 'sky'], ['dimorpho', 5, 'sky'],
-  // 바다 (넓고 깊어진 심해)
-  ['mosa', 5, 'ocean'], ['plesio', 5, 'ocean'], ['megalodon', 5, 'ocean'], ['archelon', 4, 'ocean'],
-  // 강변
-  ['baryonyx', 2, 'river'], ['spino', 1, 'river'],
+  // 초원 (18)
+  ['raptor', 3, 'plains'], ['trike', 3, 'plains'], ['para', 2, 'plains'], ['pachy', 1, 'plains'],
+  ['brachio', 1, 'plains'], ['allosaurus', 1, 'plains'], ['deinonychus', 2, 'plains'], ['compy', 2, 'plains'],
+  ['styraco', 1, 'plains'], ['iguanodon', 1, 'plains'], ['diplo', 1, 'plains'],
+  // 정글 (8)
+  ['stego', 2, 'jungle'], ['anky', 1, 'jungle'], ['dilo', 2, 'jungle'], ['baryonyx', 1, 'jungle'],
+  ['giganotosaurus', 1, 'jungle'], ['apato', 1, 'jungle'],
+  // 화산 (3)
+  ['rex', 2, 'volcano'], ['spino', 1, 'volcano'],
+  // 사막 (8)
+  ['carnotaurus', 2, 'desert'], ['pachy', 1, 'desert'], ['kentro', 1, 'desert'],
+  ['euoplo', 1, 'desert'], ['galli', 1, 'desert'], ['oviraptor', 1, 'desert'], ['argentino', 1, 'desert'],
+  // 설원 (5)
+  ['utahraptor', 2, 'snow'], ['therizino', 1, 'snow'], ['edmonto', 1, 'snow'], ['pachyrhino', 1, 'snow'],
+  // 하늘 (5)
+  ['ptera', 2, 'sky'], ['quetzal', 1, 'sky'], ['dimorpho', 2, 'sky'],
+  // 바다 (7)
+  ['mosa', 2, 'ocean'], ['plesio', 1, 'ocean'], ['megalodon', 2, 'ocean'], ['archelon', 1, 'ocean'],
+  // 강변 (1)
+  ['spino', 1, 'river'],
 ];
 function spawnWilds() {
   const rng = mulberry32(20261216);
@@ -402,7 +406,7 @@ function initPickups() {
       pickups.push({ kind, mesh, x, z, y: heightAt(x, z), active: true, respawnT: 0, phase: rand(TAU) });
     }
   }
-  // 4개는 야영지 근처에 확실히 배치(시작하자마자 채집 가능)
+  // 4개는 야영지 근처에 확실히 배치(시작하자마자 채집 가능) — 20261218a: 랜덤 스폰 지점 기준으로 옮길 수 있게 starter 표시
   const near = [['carrot', 5, 11], ['cabbage', -6, 10], ['pumpkin', 9, 3], ['avocado', -9, 16],
     ['stone', 3, 9], ['stone', -4, 13], ['stone', 7, 16], ['stone', -7, 7], ['stone', 11, 12]];
   for (const [kind, dx, dz] of near) {
@@ -412,7 +416,7 @@ function initPickups() {
     mesh.position.set(p.x, heightAt(p.x, p.z) + 0.02, p.z);
     mesh.rotation.y = rand(TAU);
     scene.add(mesh);
-    pickups.push({ kind, mesh, x: p.x, z: p.z, y: heightAt(p.x, p.z), active: true, respawnT: 0, phase: rand(TAU) });
+    pickups.push({ kind, mesh, x: p.x, z: p.z, y: heightAt(p.x, p.z), active: true, respawnT: 0, phase: rand(TAU), starter: true, ox: dx, oz: dz + 4 });
   }
 }
 function updatePickups(dt) {
@@ -469,7 +473,7 @@ function makeNodeMesh(kind) {
   return k < 0.4 ? makePine(r, 1.2 + r() * 0.5) : k < 0.78 ? makeBroadleaf(r, 1.15 + r() * 0.45) : makePalm(r, 1.15 + r() * 0.4);
 }
 function initNodes() {
-  const add = (x, z, kind) => {
+  const add = (x, z, kind, opts = {}) => {
     const def = NODE_KINDS[kind];
     const g = makeNodeMesh(kind);
     const y = heightAt(x, z);
@@ -479,11 +483,12 @@ function initNodes() {
     nodes.push({
       kind, def, group: g, x, z, pos: new THREE.Vector3(x, y, z), hp: def.hp, maxHp: def.hp,
       radius: def.radius, hOff: def.hOff, alive: true, respawnT: 0, shakeT: 0,
+      starter: !!opts.starter, ox: opts.ox || 0, oz: opts.oz || 0,
     });
   };
-  // 시작 지점 주변에 확실히 배치 — 바로 채집해서 제작할 수 있게
+  // 시작 지점 주변에 확실히 배치 — 바로 채집해서 제작할 수 있게 (20261218a: 랜덤 스폰 지점 기준으로 재배치 가능)
   const near = [[7, 15, 'tree'], [-9, 17, 'tree'], [11, 8, 'rock'], [-11, 12, 'rock'], [2, 23, 'tree'], [-4, 26, 'rock'], [16, 18, 'tree'], [-16, 20, 'tree']];
-  for (const [dx, dz, kind] of near) { const p = findLandNear(dx, dz, 18); add(p.x, p.z, kind); }
+  for (const [dx, dz, kind] of near) { const p = findLandNear(dx, dz, 18); add(p.x, p.z, kind, { starter: true, ox: dx, oz: dz }); }
   let tries = 0;
   while (nodes.length < 46 && tries < 500) {
     tries++;
@@ -561,6 +566,7 @@ function craftItem(id) {
   sfx.tame();
   updateInvHUD();
   renderCraft();
+  saveWorld('craft');
   return true;
 }
 function openCraft() {
@@ -729,6 +735,7 @@ function tameSuccess(e) {
   updatePartyCount();
   if (app.partyPanelOpen) renderParty();
   if (focus === e) focus = null;
+  saveWorld('tame');
 }
 function exhaustWild(w) {
   w.exhausted = true; w.exhaustT = 30; w.hp = 0; w.stun = 0; w.fleeT = 0; w.retaliateT = 0; w.state = 'idle';
@@ -940,6 +947,7 @@ function mountEntity(e) {
     toast(`🐴 ${e.sp.name}에게 안장을 씌웠다! 이제 탈 수 있어요`, 2.2);
     updateInvHUD();
     if (app.craftOpen) renderCraft();
+    saveWorld('saddle');
   }
   player.riding = e;
   e.state = 'ridden';
@@ -1363,7 +1371,7 @@ function wildAttack(e, dmg) {
 function faint() {
   if (player.riding) dismount(true);
   player.hp = player.maxHp;
-  const p = findLandNear(0, 7, 20);
+  const p = findLandNear(app.spawn.x, app.spawn.z + 6, 30);
   player.pos.set(p.x, heightAt(p.x, p.z), p.z); player.yaw = Math.PI; app.camYaw = Math.PI; player.swim = false;
   for (const e of party) {
     if (e === player.riding) continue;
@@ -1762,18 +1770,29 @@ function buildBoatModel() {
   }
   return g;
 }
+function boatDockSpot() {
+  // 바다 중심에서 캠프 북쪽 방향으로 나오며 수심이 충분한 가장 가까운 물가에 정박 (강 하구와 떨어진 해변)
+  const dir = { x: -WORLD.ocean.x, z: 100 - WORLD.ocean.z };
+  const dl = Math.hypot(dir.x, dir.z) || 1; dir.x /= dl; dir.z /= dl;
+  for (let r = WORLD.ocean.r + 30; r >= 8; r -= 1) {
+    const x = WORLD.ocean.x + dir.x * r, z = WORLD.ocean.z + dir.z * r;
+    if (heightAt(x, z) < WORLD.waterY - 1.25) return { x, z };
+  }
+  return { x: WORLD.ocean.x, z: WORLD.ocean.z };
+}
+function resetBoatToDock() {
+  if (!boat) return;
+  const best = boatDockSpot();
+  boat.pos.set(best.x, WORLD.waterY, best.z);
+  boat.yaw = Math.atan2(WORLD.ocean.x - best.x, WORLD.ocean.z - best.z);
+  boat.speed = 0; boat.boostT = 0; boat.riding = false;
+  boat.group.position.copy(boat.pos);
+  boat.group.rotation.y = boat.yaw;
+}
 function initBoat() {
   const group = buildBoatModel();
   scene.add(group);
-  let best = null;
-  // 바다 중심에서 캠프 북쪽 방향으로 나오며 수심이 충분한 가장 가까운 물가에 정박 (강 하구와 떨어진 해변)
-  const dir = { x: -WORLD.ocean.x, z: 100 - WORLD.ocean.z };
-  const dl = Math.hypot(dir.x, dir.z); dir.x /= dl; dir.z /= dl;
-  for (let r = WORLD.ocean.r + 30; r >= 8; r -= 1) {
-    const x = WORLD.ocean.x + dir.x * r, z = WORLD.ocean.z + dir.z * r;
-    if (heightAt(x, z) < WORLD.waterY - 1.25) { best = { x, z }; break; }
-  }
-  if (!best) best = { x: WORLD.ocean.x, z: WORLD.ocean.z };
+  const best = boatDockSpot();
   boat = { group, pos: new THREE.Vector3(best.x, WORLD.waterY, best.z), yaw: Math.atan2(WORLD.ocean.x - best.x, WORLD.ocean.z - best.z), riding: false, speed: 0, boostT: 0, wakeT: 0, bob: rand(TAU) };
   group.position.copy(boat.pos);
   group.rotation.order = 'YXZ';
@@ -1799,6 +1818,7 @@ function boardBoat() {
   sfx.open();
   toast('⛵ 탐험선 모험호에 올랐다! 조이스틱으로 항해하고 🐟 생선으로 바다 공룡을 길들여 보세요', 2.8);
   updateActionButtons();
+  saveWorld('boat');
   return true;
 }
 function leaveBoat() {
@@ -1822,6 +1842,7 @@ function leaveBoat() {
   sfx.click();
   toast('🏖️ 무사히 상륙했다!', 1.6);
   updateActionButtons();
+  saveWorld('boat');
   return true;
 }
 function callBoat() {
@@ -2208,6 +2229,11 @@ function tick(dt, skipRender = false) {
     updateFocus();
     updateHUD(dt);
     updateTags();
+    // 자동 저장: 플레이 중 5초마다 (주요 이벤트 저장은 각 동작에서 호출)
+    if (!app.manual && app.ready) {
+      app.saveT += dt;
+      if (app.saveT >= 5) { app.saveT = 0; saveWorld('auto'); }
+    }
   } else {
     // 시작 화면: 월드는 살아 움직임
     for (let i = 0; i < wilds.length; i++) {
@@ -2232,23 +2258,285 @@ function onResize() {
   camera.updateProjectionMatrix();
 }
 
+/* ── 랜덤 스폰 지점 (20261218a) ───────────────────────── */
+// 안전한 육지(평탄·물가/바다에서 떨어짐) + 야생 공룡과 거리 확보 + 직전 스폰과 다른 곳
+function spawnSpotOk(x, z, prev = null) {
+  if (!isFinite(x) || !isFinite(z)) return false;
+  const d0 = Math.hypot(x, z);
+  if (d0 > WORLD.playRadius - 90) return false;
+  if (d0 < 42) return false; // 기존 고정 시작점(중앙 야영지)과 겹치지 않게
+  const h = heightAt(x, z);
+  if (h < WORLD.waterY + 1.1) return false;
+  if (distOfOcean(x, z) < WORLD.ocean.r + 46) return false;
+  if (riverDist(x, z) < WORLD.river.ribbon * 1.7) return false;
+  if (Math.hypot(x - WORLD.volcano.x, z - WORLD.volcano.z) < 112) return false;
+  // 평탄도: 반경 4m·10m 지점이 물에 잠기거나 급경사면 제외
+  for (const r of [4, 10]) {
+    const limit = r === 4 ? 1.9 : 3.2;
+    for (const [ox, oz] of [[r, 0], [-r, 0], [0, r], [0, -r]]) {
+      const hh = heightAt(x + ox, z + oz);
+      if (hh < WORLD.waterY + 0.6 || Math.abs(hh - h) > limit) return false;
+    }
+  }
+  for (const w of wilds) {
+    if (w.water) continue;
+    if (Math.hypot(w.pos.x - x, w.pos.z - z) < 46) return false;
+  }
+  if (prev && Math.hypot(prev.x - x, prev.z - z) < 110) return false;
+  return true;
+}
+// 바이옴별 후보 지대 — 초원·정글·설원·사막·화산 고원지를 두루 뽑는다
+const SPAWN_ZONES = [
+  { id: 'plains', name: '초원', weight: 3, pick: () => { const a = Math.random() * TAU, d = 60 + Math.sqrt(Math.random()) * 600; return { x: Math.cos(a) * d, z: Math.sin(a) * d }; } },
+  { id: 'jungle', name: '정글', weight: 2, pick: () => { const b = WORLD.jungle, a = Math.random() * TAU, d = Math.sqrt(Math.random()) * b.r * 0.82; return { x: b.x + Math.cos(a) * d, z: b.z + Math.sin(a) * d }; } },
+  { id: 'snow', name: '설원', weight: 2, pick: () => { const b = WORLD.snow, a = Math.random() * TAU, d = Math.sqrt(Math.random()) * b.r * 0.82; return { x: b.x + Math.cos(a) * d, z: b.z + Math.sin(a) * d }; } },
+  { id: 'desert', name: '사막', weight: 2, pick: () => { const b = WORLD.desert, a = Math.random() * TAU, d = Math.sqrt(Math.random()) * b.r * 0.82; return { x: b.x + Math.cos(a) * d, z: b.z + Math.sin(a) * d }; } },
+  { id: 'highland', name: '화산 고원', weight: 1, pick: () => { const b = WORLD.volcano, a = Math.random() * TAU, d = 118 + Math.random() * 76; return { x: b.x + Math.cos(a) * d, z: b.z + Math.sin(a) * d }; } },
+];
+function pickSpawnPoint(prev = app.spawn) {
+  const totalW = SPAWN_ZONES.reduce((s, z) => s + z.weight, 0);
+  for (let attempt = 0; attempt < 30; attempt++) {
+    let r = Math.random() * totalW, zone = SPAWN_ZONES[0];
+    for (const z of SPAWN_ZONES) { if (r < z.weight) { zone = z; break; } r -= z.weight; }
+    for (let k = 0; k < 100; k++) {
+      const p = zone.pick();
+      if (spawnSpotOk(p.x, p.z, prev)) {
+        const biome = biomeAt(p.x, p.z);
+        return { x: p.x, z: p.z, zone: zone.id, zoneName: zone.name, biome: biome.id, biomeName: biome.name };
+      }
+    }
+  }
+  // 안전망: 그래도 못 찾으면 중앙 야영지
+  return { x: 0, z: 0, zone: 'plains', zoneName: '초원', biome: 'plains', biomeName: '초원' };
+}
+// 야영지·주변 초반 자원(채집물·작은 돌·나무/바위)을 선택한 스폰 지점 기준으로 재배치
+function placeStarterPickups(sx, sz) {
+  for (const p of pickups) {
+    if (!p.starter) continue;
+    const t = findLandNear(sx + p.ox, sz + p.oz, 14);
+    p.x = t.x; p.z = t.z; p.y = heightAt(t.x, t.z);
+    p.mesh.position.set(p.x, p.y + 0.02, p.z);
+    p.active = true; p.respawnT = 0; p.mesh.visible = true; p.mesh.scale.setScalar(1);
+  }
+}
+function placeStarterNodes(sx, sz) {
+  for (const n of nodes) {
+    if (!n.starter) continue;
+    const t = findLandNear(sx + n.ox, sz + n.oz, 20);
+    n.x = t.x; n.z = t.z; const y = heightAt(t.x, t.z);
+    n.pos.set(t.x, y, t.z);
+    n.group.position.set(t.x, y - 0.08, t.z);
+    n.alive = true; n.hp = n.maxHp; n.respawnT = 0; n.shakeT = 0; n.group.visible = true; n.group.rotation.z = 0;
+  }
+}
+function applySpawnToWorld(sp) {
+  const biome = biomeAt(sp.x, sp.z) || BIOMES.plains;
+  app.spawn = { x: sp.x, z: sp.z, zone: sp.zone || 'plains', biome: biome.id };
+  if (world && world.moveCamp) world.moveCamp(sp.x, sp.z);
+  if (world && world.hidePropsNear) world.hidePropsNear(sp.x, sp.z, 14);
+  placeStarterPickups(sp.x, sp.z);
+  placeStarterNodes(sp.x, sp.z);
+}
+
+/* ── 내 월드 저장·이어하기 (localStorage, 20261218a) ─────────────── */
+const SAVE_KEY = 'dinoTamer.world.v1';
+function formatSavedAgo(ts) {
+  if (!ts) return '방금';
+  const diff = Math.max(0, Date.now() - ts);
+  if (diff < 60 * 1000) return '방금 전';
+  if (diff < 60 * 60 * 1000) return `${Math.max(1, Math.round(diff / 60000))}분 전`;
+  if (diff < 24 * 60 * 60 * 1000) return `${Math.round(diff / 3600000)}시간 전`;
+  const d = new Date(ts);
+  return `${d.getMonth() + 1}월 ${d.getDate()}일`;
+}
+function serializeWorld() {
+  return {
+    v: 1, savedAt: Date.now(),
+    spawn: { x: app.spawn.x, z: app.spawn.z },
+    player: {
+      x: player.pos.x, y: player.pos.y, z: player.pos.z, yaw: player.yaw,
+      hp: Math.max(1, Math.round(player.hp)), maxHp: player.maxHp, inv: { ...START_INV, ...player.inv },
+    },
+    cam: { yaw: app.camYaw, pitch: app.camPitch },
+    craft: { saddle: app.craft.saddle || 0, axe: app.craft.axe || 0 },
+    best: { ...app.best },
+    party: party.map((e) => ({
+      id: e.sp.id, level: e.level, xp: e.xp, hp: Math.max(1, Math.round(e.hp)), maxHp: e.maxHp || eMaxHp(e),
+      saddled: !!e.saddled, mode: e.mode === 'stay' ? 'stay' : 'follow',
+      x: e.pos.x, z: e.pos.z, yaw: e.yaw,
+    })),
+    boat: boat ? { x: boat.pos.x, z: boat.pos.z, yaw: boat.yaw } : null,
+  };
+}
+function saveWorld(reason = 'auto') {
+  try {
+    const data = serializeWorld();
+    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+    app.lastSaveAt = data.savedAt;
+    refreshWorldEntry(data);
+    return true;
+  } catch { return false; }
+}
+function readSave() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (!raw) return null;
+    const d = JSON.parse(raw);
+    if (!d || d.v !== 1 || !d.spawn || !isFinite(d.spawn.x) || !isFinite(d.spawn.z)) return null;
+    return d;
+  } catch { return null; }
+}
+function refreshWorldEntry(data) {
+  if (!dom.btnWorld || !dom.worldNote) return;
+  const d = data === undefined ? readSave() : data;
+  if (d && d.spawn) {
+    const n = Array.isArray(d.party) ? d.party.length : 0;
+    dom.btnWorld.disabled = false;
+    dom.btnWorld.removeAttribute('aria-disabled');
+    dom.worldNote.textContent = `🦕 공룡 ${n}마리 · ${formatSavedAgo(d.savedAt)} 저장`;
+    dom.worldNote.classList.remove('empty');
+  } else {
+    dom.btnWorld.disabled = true;
+    dom.btnWorld.setAttribute('aria-disabled', 'true');
+    dom.worldNote.textContent = '아직 저장된 월드가 없어요!\n먼저 플레이로 시작해 주세요';
+    dom.worldNote.classList.add('empty');
+  }
+}
+function teardownPlayState() {
+  if (player.riding) dismount(true);
+  if (player.boat) {
+    boat.group.remove(explorer.group);
+    scene.add(explorer.group);
+    explorer.group.rotation.set(0, 0, 0);
+    explorer.group.scale.setScalar(1);
+    explorer.setRiding(false);
+    player.boat = null; boat.riding = false; boat.speed = 0;
+  }
+  for (const e of party) { scene.remove(e.group); scene.remove(e.shadow); removeTag(e); }
+  party.length = 0;
+  for (const f of foods) f.dead = true;
+  closeInteract(); if (app.craftOpen) closeCraft(); if (app.partyPanelOpen) closeParty();
+  app.skillCd = {}; app.lastSkill = null; focus = null;
+  input.sprintBtn = false; input.sprintKey = false; input.jx = 0; input.jy = 0; input.joyActive = false;
+  refreshSprintBtn();
+}
+function loadWorld(saved = null) {
+  const d = saved || readSave();
+  if (!d || !d.spawn) return false;
+  try {
+    if (app.screen === 'play') teardownPlayState();
+    applySpawnToWorld({ x: d.spawn.x, z: d.spawn.z, zone: d.spawn.zone });
+    const p = d.player || {};
+    const px = isFinite(p.x) ? p.x : d.spawn.x, pz = isFinite(p.z) ? p.z : d.spawn.z + 6;
+    player.pos.set(px, heightAt(px, pz), pz);
+    player.yaw = isFinite(p.yaw) ? p.yaw : Math.PI;
+    player.hp = clamp(isFinite(p.hp) ? p.hp : player.maxHp, 1, player.maxHp);
+    player.inv = { ...START_INV };
+    if (p.inv) for (const k of Object.keys(START_INV)) if (isFinite(p.inv[k])) player.inv[k] = Math.max(0, Math.round(p.inv[k]));
+    player.swim = heightAt(px, pz) < WORLD.waterY - 0.85;
+    player.flying = false; player.alt = 0; player.riding = null; player.boat = null;
+    app.craft = { saddle: Math.max(0, Math.round((d.craft && d.craft.saddle) || 0)), axe: d.craft && d.craft.axe ? 1 : 0 };
+    app.best = d.best && typeof d.best === 'object' ? { ...d.best } : {};
+    app.camYaw = isFinite(d.cam && d.cam.yaw) ? d.cam.yaw : player.yaw;
+    app.camPitch = isFinite(d.cam && d.cam.pitch) ? clamp(d.cam.pitch, 0.05, 1.15) : 0.27;
+    app.camFollowPause = 0; app.shake = 0;
+    if (Array.isArray(d.party)) {
+      for (const sv of d.party) {
+        const sp = SPECIES[sv.id];
+        if (!sp) continue;
+        const sx = isFinite(sv.x) ? sv.x : px + rand(-6, 6), sz = isFinite(sv.z) ? sv.z : pz + rand(-6, 6);
+        const e = makeEntity(sp, sx, sz, { homeR: 12 });
+        e.tamed = true; e.tame = 100; e.exhausted = false; e.stun = 0; e.fleeT = 0; e.retaliateT = 0;
+        e.level = Math.max(1, Math.round(sv.level || 1));
+        e.xp = Math.max(0, sv.xp || 0);
+        e.maxHp = eMaxHp(e);
+        e.hp = clamp(isFinite(sv.hp) ? sv.hp : e.maxHp, 1, e.maxHp);
+        e.saddled = !!sv.saddled;
+        e.mode = sv.mode === 'stay' ? 'stay' : 'follow';
+        e.state = e.mode === 'follow' ? 'follow' : 'idle';
+        e.slot = party.length;
+        e.yaw = isFinite(sv.yaw) ? sv.yaw : 0;
+        if (e.water) {
+          const q = isDeepWater(sx, sz) ? { x: sx, z: sz } : { x: WORLD.ocean.x + rand(-20, 20), z: WORLD.ocean.z + rand(-20, 20) };
+          e.pos.set(q.x, WORLD.waterY - e.submerge, q.z);
+        } else {
+          const q = heightAt(sx, sz) > WORLD.waterY - 0.4 ? { x: sx, z: sz } : findLandNear(sx, sz, 60);
+          e.pos.set(q.x, heightAt(q.x, q.z), q.z);
+        }
+        syncEntity(e);
+        party.push(e);
+      }
+    }
+    if (boat) {
+      if (d.boat && isFinite(d.boat.x) && isFinite(d.boat.z) && heightAt(d.boat.x, d.boat.z) < WORLD.waterY - 0.4) {
+        boat.pos.set(d.boat.x, WORLD.waterY, d.boat.z);
+        boat.yaw = isFinite(d.boat.yaw) ? d.boat.yaw : boat.yaw;
+        boat.speed = 0; boat.boostT = 0; boat.riding = false;
+        boat.group.position.copy(boat.pos); boat.group.rotation.y = boat.yaw;
+      } else resetBoatToDock();
+    }
+    app.lastSaveAt = d.savedAt || Date.now();
+    explorer.group.position.copy(player.pos);
+    explorer.group.rotation.set(0, player.yaw, 0);
+    explorer.group.scale.setScalar(1);
+    updateAtBiome();
+    enterPlay();
+    toast(`🌍 내 월드 이어하기 — ${app.biome.icon} ${app.biome.name} · 🦕 공룡 ${party.length}마리 · ${formatSavedAgo(app.lastSaveAt)} 저장`, 2.8);
+    return true;
+  } catch (err) {
+    console.warn('loadWorld failed', err);
+    return false;
+  }
+}
+
 /* ── 게임 시작 ───────────────────────────────────────── */
-function start() {
-  if (app.screen === 'play') return;
+function enterPlay() {
   sfx.unlock();
   sfx.click();
   dom.start.classList.add('hidden');
   dom.hud.classList.remove('hidden');
   app.screen = 'play';
-  const p = findLandNear(0, 7, 16);
-  player.pos.set(p.x, heightAt(p.x, p.z), p.z);
-  player.yaw = Math.PI; app.camYaw = Math.PI; app.camPitch = 0.27; app.camFollowPause = 0;
-  player.hp = player.maxHp;
+  app.saveT = 0;
   explorer.group.position.copy(player.pos);
-  explorer.group.rotation.y = player.yaw;
+  explorer.group.rotation.set(0, player.yaw, 0);
   updateInvHUD(); updatePartyCount(); updateActionButtons();
   updateCamera(0.016, true);
-  toast('🌾 초원의 야영지에서 모험이 시작된다! 근처 채소를 줍고 공룡에게 먹이를 줘 보자', 3.4);
+  updateHUD(0);
+}
+// ▶ 플레이: 매번 다른 스폰 지점에서 새 월드 시작 (기존 저장은 새 월드로 덮어쓴다)
+function newWorld() {
+  const sp = pickSpawnPoint(app.spawn);
+  if (app.screen === 'play') teardownPlayState();
+  applySpawnToWorld(sp);
+  player.inv = { ...START_INV };
+  player.hp = player.maxHp;
+  player.flying = false; player.alt = 0; player.swim = false; player.riding = null; player.boat = null;
+  player.dashT = 0; player.areaHit = null;
+  app.craft = { saddle: 0, axe: 0 };
+  app.best = {}; app.skillCd = {}; app.lastSkill = null;
+  app.shake = 0; app.camFollowPause = 0;
+  const p = findLandNear(sp.x, sp.z + 6, 12);
+  player.pos.set(p.x, heightAt(p.x, p.z), p.z);
+  player.yaw = Math.PI; app.camYaw = Math.PI; app.camPitch = 0.27;
+  resetBoatToDock();
+  explorer.group.position.copy(player.pos);
+  explorer.group.rotation.set(0, player.yaw, 0);
+  updateAtBiome();
+  enterPlay();
+  toast(`${app.biome.icon} ${app.biome.name}의 새 야영지에서 모험이 시작된다! 주변 채소를 줍고 공룡에게 먹이를 줘 보자`, 3.4);
+  saveWorld('new');
+  return sp;
+}
+function start() {
+  if (app.screen === 'play') return;
+  newWorld();
+}
+// 🌍 내 월드: 저장된 월드 이어하기
+function continueWorld() {
+  if (app.screen === 'play') return false;
+  const d = readSave();
+  if (!d) { refreshWorldEntry(null); return false; }
+  return loadWorld(d);
 }
 
 /* ── 부트 ─────────────────────────────────────────────── */
@@ -2284,6 +2572,7 @@ async function boot() {
   dom.ipFoods = $('ip-foods'); dom.ipActions = $('ip-actions'); dom.ipClose = $('ip-close');
   dom.partyPanel = $('party-panel'); dom.partyBody = $('party-body'); dom.partyClose = $('party-close');
   dom.btnStart = $('btn-start'); dom.startSpecies = $('start-species');
+  dom.btnWorld = $('btn-world'); dom.worldNote = $('world-note'); dom.playNote = $('play-note');
   dom.btnSprint = $('btn-sprint');
 
   // 시작 화면 종 목록(마퀴)
@@ -2340,6 +2629,7 @@ async function boot() {
   tick(0.016, true);
   renderer.render(scene, camera);
   setLoad(100, '준비 완료!');
+  refreshWorldEntry();
   app.ready = true; window.__dinoReady = true;
   setTimeout(() => { dom.loading.classList.add('fade'); setTimeout(() => dom.loading.classList.add('hidden'), 500); }, 220);
   requestAnimationFrame(loop);
@@ -2386,6 +2676,7 @@ function toggleSprint() {
 }
 function bindUI() {
   bindTap(dom.btnStart, () => start());
+  bindTap(dom.btnWorld, () => continueWorld());
   bindTap(dom.btnSprint, () => toggleSprint());
   refreshSprintBtn();
   bindTap(dom.btnMute, () => {
@@ -2488,6 +2779,10 @@ function bindEvents() {
   window.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
   // Safari 제스처 — 멀티터치(핀치) 차단
   document.addEventListener('touchstart', (e) => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  // 앱을 백그라운드로 보내거나 페이지를 떠날 때도 월드를 저장
+  const saveOnExit = () => { if (app.ready && app.screen === 'play' && !app.manual) saveWorld('exit'); };
+  window.addEventListener('pagehide', saveOnExit);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveOnExit(); });
 
   // 키보드 (PC 테스트)
   window.addEventListener('keydown', (e) => {
@@ -2515,7 +2810,9 @@ function bindEvents() {
 
 /* ── 셀프테스트 & 디버그 API ─────────────────────────── */
 const debug = {
-  start, tick(dt, skipRender = false) { tick(dt, skipRender); },
+  start, newWorld, continueWorld, saveWorld, loadWorld, readSave, refreshWorldEntry, pickSpawnPoint, spawnSpotOk,
+  get spawn() { return app.spawn; },
+  tick(dt, skipRender = false) { tick(dt, skipRender); },
   setManual(v) { app.manual = !!v; },
   teleport(x, z, yaw) { const p = findLandNear(x, z, 30); player.pos.set(p.x, heightAt(p.x, p.z), p.z); if (yaw !== undefined) player.yaw = yaw; app.camYaw = player.yaw; player.swim = false; },
   throwFood, pressAttack, pressBond, useSkill, mountEntity, dismount,
@@ -2564,14 +2861,18 @@ window.__dino = {
       sprint: { on: isSprinting(), active: player.sprinting, walk: WALK_SPEED, run: +(WALK_SPEED * SPRINT_MUL).toFixed(1) },
       world: { radius: WORLD.radius, size: WORLD.radius * 2, ocean: { ...WORLD.ocean }, river: { width: WORLD.river.width, bank: WORLD.river.bank, points: RIVER.length } },
       cam: { yaw: +app.camYaw.toFixed(2), pitch: +app.camPitch.toFixed(2) },
+      spawn: { x: +app.spawn.x.toFixed(2), z: +app.spawn.z.toFixed(2), zone: app.spawn.zone, biome: app.spawn.biome },
     };
   },
+  saveWorld, loadWorld, readSave, hasSave: () => !!readSave(), newWorld, continueWorld,
+  get spawn() { return { ...app.spawn }; },
   debug,
   async selftest() {
     const checks = [];
     const chk = (name, ok, info = '') => { checks.push({ name, ok: !!ok, info: String(info) }); return !!ok; };
     const prevManual = app.manual;
     app.manual = true;
+    const prevSaveRaw = (() => { try { return localStorage.getItem(SAVE_KEY); } catch { return null; } })();
     try {
       if (!app.ready) { await new Promise((r) => { const iv = setInterval(() => { if (app.ready) { clearInterval(iv); r(); } }, 50); }); }
       if (app.screen !== 'play') debug.start();
@@ -2614,7 +2915,7 @@ window.__dino = {
       const have = new Set(wilds.map((w) => w.sp.id));
       const missing = SPECIES_LIST.map((s) => s.id).filter((id) => !have.has(id));
       chk('species-36-spawned', SPECIES_LIST.length >= 36 && missing.length === 0, `total=${SPECIES_LIST.length} wilds=${wilds.length} missing=${missing.join(',') || 'none'}`);
-      chk('wild-count', wilds.length >= 36, `wilds=${wilds.length}`);
+      chk('wild-count', wilds.length >= 36 && wilds.length <= 68, `wilds=${wilds.length} (36종 최소 1마리 유지 · 20261218a 151→${wilds.length}마리로 축소)`);
       tick(0.016, true); renderer.render(scene, camera);
       chk('render-initial', renderer.info.render.calls > 50 && renderer.info.render.triangles > 20000, `calls=${renderer.info.render.calls} tris=${renderer.info.render.triangles}`);
 
@@ -2688,9 +2989,9 @@ window.__dino = {
 
       // 4b) 자원: 작은 돌 줍기 · 나무/바위 부수기 · 제작 · 안장
       {
-        const campNear = nodes.filter((n) => n.alive && Math.hypot(n.x - 0, n.z - 6) < 40).length;
+        const campNear = nodes.filter((n) => n.alive && Math.hypot(n.x - app.spawn.x, n.z - app.spawn.z) < 40).length;
         chk('resource-nodes', nodes.length >= 20 && campNear >= 3 && nodes.some((n) => n.kind === 'tree') && nodes.some((n) => n.kind === 'rock'),
-          `nodes=${nodes.length} campNear=${campNear}`);
+          `nodes=${nodes.length} campNear=${campNear} spawn=(${app.spawn.x.toFixed(0)},${app.spawn.z.toFixed(0)})`);
         const st = pickups.find((p) => p.kind === 'stone' && p.active);
         const st0 = player.inv.stone;
         if (st) { debug.teleport(st.x, st.z, 0); tick(1 / 60, true); }
@@ -3003,6 +3304,82 @@ window.__dino = {
       for (const w of wilds) tempers[w.sp.temper]++;
       chk('temper-3-tiers', tempers.gentle > 0 && tempers.neutral > 0 && tempers.aggressive > 0, JSON.stringify(tempers));
 
+      // 12) 20261218a: 시작 화면 메뉴(▶ 플레이 | 🌍 내 월드) + 내 월드 저장/불러오기
+      {
+        // 저장 데이터가 없을 때: 내 월드 버튼 비활성 + 안내 문구, 플레이는 활성
+        try { localStorage.removeItem(SAVE_KEY); } catch { /* ignore */ }
+        refreshWorldEntry();
+        const noSaveOk = !!dom.btnWorld && dom.btnWorld.disabled === true && /아직 저장된 월드가 없어요/.test(dom.worldNote.textContent) && !!dom.btnStart && !dom.btnStart.disabled;
+        // 셀프테스트 중에는 시작 화면이 숨겨져 있으므로 잠시 보여 레이아웃을 잰다 (같은 작업 안에서 즉시 되돌림)
+        const startWasHidden = dom.start.classList.contains('hidden');
+        if (startWasHidden) dom.start.classList.remove('hidden');
+        const rPlay = dom.btnStart.getBoundingClientRect(), rWorld = dom.btnWorld.getBoundingClientRect();
+        const sideBySide = rPlay.width > 40 && rWorld.width > 40 && rPlay.right <= rWorld.left + 1 && Math.abs(rPlay.top - rWorld.top) < 4
+          && rPlay.left >= 0 && rWorld.right <= innerWidth + 0.5 && rPlay.bottom <= innerHeight + 0.5 && rPlay.height <= 110;
+        const menuInfo = `play=${rPlay.left | 0},${rPlay.top | 0} ${rPlay.width | 0}x${rPlay.height | 0} world=${rWorld.left | 0},${rWorld.top | 0} ${rWorld.width | 0}x${rWorld.height | 0} vp=${innerWidth}x${innerHeight}`;
+        if (startWasHidden) dom.start.classList.add('hidden');
+        chk('start-menu-two-buttons', noSaveOk && sideBySide, `${menuInfo} disabled=${dom.btnWorld.disabled} note=${dom.worldNote.textContent.replace(/\n/g, ' ')}`);
+      }
+      {
+        // 새 월드에서 상태를 만들고 saveWorld → 저장 확인 → 상태를 망가뜨린 뒤 loadWorld → 그대로 복원되는지
+        debug.newWorld();
+        tick(1 / 60, true);
+        const sp0 = { x: app.spawn.x, z: app.spawn.z };
+        player.inv.meat = 37; player.inv.fish = 21; player.inv.plant = 33; player.inv.wood = 14; player.inv.stone = 9;
+        app.craft.saddle = 2; app.craft.axe = 1;
+        const comp = debug.addCompanion('raptor', sp0.x + 4, sp0.z + 8);
+        comp.level = 3; comp.xp = 12; comp.saddled = true; comp.mode = 'stay';
+        comp.maxHp = eMaxHp(comp); comp.hp = Math.round(comp.maxHp * 0.8);
+        const keepHp = comp.hp;
+        debug.teleport(sp0.x - 12, sp0.z + 14, 1.25);
+        player.hp = 77;
+        const savedPos = { x: player.pos.x, z: player.pos.z };
+        const didSave = saveWorld('selftest');
+        const entryOk = !!dom.btnWorld && !dom.btnWorld.disabled && /공룡 1마리/.test(dom.worldNote.textContent) && /저장/.test(dom.worldNote.textContent);
+        const raw = readSave();
+        const rawOk = !!raw && raw.party.length === 1 && raw.player.inv.meat === 37 && raw.spawn.x === sp0.x && raw.boat && isFinite(raw.boat.x);
+        // 상태 망가뜨리기
+        player.inv.meat = 0; player.inv.wood = 0; app.craft.saddle = 0; app.craft.axe = 0; player.hp = 10;
+        debug.removeCompanion(comp);
+        app.spawn.x = 12345; app.spawn.z = -12345;
+        player.pos.set(sp0.x + 300, 0, sp0.z + 300);
+        const didLoad = loadWorld();
+        tick(1 / 60, true);
+        const ep = party[0];
+        const posOk = didLoad && Math.hypot(player.pos.x - savedPos.x, player.pos.z - savedPos.z) < 0.6;
+        const invOk = player.inv.meat === 37 && player.inv.fish === 21 && player.inv.plant === 33 && player.inv.wood === 14 && player.inv.stone === 9;
+        const craftOk = app.craft.saddle === 2 && app.craft.axe === 1;
+        const spawnOk2 = Math.hypot(app.spawn.x - sp0.x, app.spawn.z - sp0.z) < 0.01;
+        const compOk = party.length === 1 && !!ep && ep.sp.id === 'raptor' && ep.level === 3 && ep.xp === 12 && ep.saddled === true && ep.mode === 'stay' && Math.abs(ep.hp - keepHp) <= 1;
+        chk('world-save-load', didSave && entryOk && rawOk && posOk && invOk && craftOk && player.hp === 77 && spawnOk2 && compOk,
+          `save=${didSave} entry=${entryOk} raw=${rawOk} load=${didLoad} pos=${posOk} inv=${invOk} craft=${craftOk} hp=${player.hp} spawn=${spawnOk2} party=${party.length} comp=${compOk}${ep ? ` (${ep.sp.id} lv${ep.level} xp${ep.xp} hp${ep.hp}/${ep.maxHp} sad=${ep.saddled} mode=${ep.mode})` : ''}`);
+      }
+      {
+        // 랜덤 스폰 다양성: 새 월드를 반복 시작하면 매번 다른 안전한 육지·다른 바이옴 지대, 야영지와 초반 자원도 함께 이동
+        const pts = [];
+        const zones = new Set();
+        let allOk = true, campOk = true, badInfo = '';
+        for (let i = 0; i < 10; i++) {
+          const sp = debug.newWorld();
+          tick(1 / 60, true);
+          const ok = spawnSpotOk(app.spawn.x, app.spawn.z, null) && Math.hypot(app.spawn.x - sp.x, app.spawn.z - sp.z) < 0.01;
+          if (!ok) { allOk = false; badInfo = `x=${app.spawn.x.toFixed(1)} z=${app.spawn.z.toFixed(1)} h=${heightAt(app.spawn.x, app.spawn.z).toFixed(1)}`; }
+          pts.push({ x: app.spawn.x, z: app.spawn.z, zone: app.spawn.zone });
+          zones.add(app.spawn.zone);
+          const campNearOk = !!(world.camp && world.camp.children[0] && Math.hypot(world.camp.children[0].position.x - app.spawn.x, world.camp.children[0].position.z - app.spawn.z) < 20);
+          const nodeNear = nodes.some((n) => n.starter && n.alive && Math.hypot(n.x - app.spawn.x, n.z - app.spawn.z) < 40);
+          const pickNear = pickups.some((p) => p.starter && Math.hypot(p.x - app.spawn.x, p.z - app.spawn.z) < 30);
+          if (!(campNearOk && nodeNear && pickNear)) campOk = false;
+        }
+        let distinct = 0, consecGap = 1e9;
+        for (let i = 0; i < pts.length; i++) {
+          if (!pts.slice(0, i).some((q) => Math.hypot(q.x - pts[i].x, q.z - pts[i].z) < 40)) distinct++;
+          if (i > 0) consecGap = Math.min(consecGap, Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z));
+        }
+        chk('random-spawn-diversity', allOk && campOk && distinct >= 8 && zones.size >= 2 && consecGap >= 100,
+          `distinct=${distinct}/10 zones=${[...zones].join(',')} consecGap=${consecGap.toFixed(0)}m safe=${allOk} camp=${campOk} pts=${pts.slice(0, 4).map((q) => `${q.zone}(${q.x.toFixed(0)},${q.z.toFixed(0)})`).join(' ')} ${badInfo}`);
+      }
+
       // 최종 렌더·정리
       debug.teleport(0, 26, Math.PI);
       tick(0.016, false);
@@ -3020,6 +3397,12 @@ window.__dino = {
     } finally {
       app.debugInput = null;
       app.manual = prevManual;
+      // 셀프테스트가 건드린 저장 데이터는 원래대로 복원
+      try {
+        if (prevSaveRaw === null) localStorage.removeItem(SAVE_KEY);
+        else localStorage.setItem(SAVE_KEY, prevSaveRaw);
+      } catch { /* ignore */ }
+      refreshWorldEntry();
     }
   },
 };

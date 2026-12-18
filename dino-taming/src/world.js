@@ -1,8 +1,8 @@
 // DINO TAMER — 선사시대 오픈 월드 (초원·정글·화산·사막·설원·해변/바다 바이옴)
 // 20261216b: 월드 반경 140m → 800m (1,600m × 1,600m, 면적 약 32배) 대확장
-import THREE from './three.js?v=20261217c';
-import { clamp, lerp, smoothstep, mulberry32, rgb, mixRgb, TAU } from './util.js?v=20261217c';
-import { groundTexture, skyTexture, cloudTexture, glowTexture } from './textures.js?v=20261217c';
+import THREE from './three.js?v=20261218a';
+import { clamp, lerp, smoothstep, mulberry32, rgb, mixRgb, TAU } from './util.js?v=20261218a';
+import { groundTexture, skyTexture, cloudTexture, glowTexture } from './textures.js?v=20261218a';
 
 export const WORLD = {
   radius: 800,          // 대륙 반경 — 지름 1,600m (기존 280m의 약 5.7배)
@@ -775,10 +775,17 @@ export function buildWorld(scene) {
     root.add(s); dust.push(s);
   }
 
-  // 야영지
+  // 야영지 — 20261218a: 랜덤 스폰 지점으로 통째로 옮길 수 있게 로컬 좌표 기준으로 배치
   const camp = new THREE.Group();
   root.add(camp);
-  const place = (obj, x, z, ry = 0, yOff = 0) => { obj.position.set(x, heightAt(x, z) + yOff, z); obj.rotation.y = ry; camp.add(obj); return obj; };
+  const campItems = [];
+  const place = (obj, x, z, ry = 0, yOff = 0) => {
+    campItems.push({ obj, lx: x, lz: z, ry, yOff });
+    obj.position.set(x, heightAt(x, z) + yOff, z);
+    obj.rotation.y = ry;
+    camp.add(obj);
+    return obj;
+  };
   {
     const t = new THREE.Group();
     const body = new THREE.Mesh(new THREE.ConeGeometry(2.3, 2.5, 4, 1), new THREE.MeshStandardMaterial({ color: 0xd8c498, roughness: 0.9, flatShading: true }));
@@ -844,6 +851,22 @@ export function buildWorld(scene) {
 
   /* ── 식생·바위 배치 (확장 대륙용 · 공간 해시 배치 + 거리 컬링 + 정적 행렬 고정) ── */
   const props = [];
+  // 야영지를 옮길 때 그 자리 주변의 기존 소품(나무·바위 등)이 텐트와 겹치지 않게 숨긴다
+  function hidePropsNear(cx, cz, r = 13) {
+    let n = 0;
+    for (const p of props) {
+      if (Math.hypot(p.x - cx, p.z - cz) < r) { if (!p.hidden) { p.hidden = true; n++; } }
+    }
+    return n;
+  }
+  // 야영지(모닥불·텐트·상자·깃발)를 (cx, cz) 기준으로 이동 — 로컬 좌표 유지, 각 소품 높이는 지형에 맞춤
+  function moveCamp(cx, cz) {
+    for (const it of campItems) {
+      const wx = cx + it.lx, wz = cz + it.lz;
+      it.obj.position.set(wx, heightAt(wx, wz) + it.yOff, wz);
+      it.obj.rotation.y = it.ry;
+    }
+  }
   const PROP_CULL2 = 300 * 300; // 300m 밖 정적 소품은 숨겨 드로우콜 절약 (프러스텀 컬링과 이중)
   const freezeStatics = (obj) => { obj.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false; }); };
   const obstacles = [];
@@ -1025,7 +1048,7 @@ export function buildWorld(scene) {
     for (let i = 0; i < props.length; i++) {
       const p = props[i];
       const dx = p.x - (playerPos ? playerPos.x : 0), dz = p.z - (playerPos ? playerPos.z : 0);
-      const vis = dx * dx + dz * dz < PROP_CULL2;
+      const vis = !p.hidden && dx * dx + dz * dz < PROP_CULL2;
       if (p.obj.visible !== vis) p.obj.visible = vis;
     }
     // 눈 / 모래 먼지 (플레이어 주변)
@@ -1051,5 +1074,5 @@ export function buildWorld(scene) {
     }
   }
 
-  return { root, update, obstacles, hemi, sun, fill, water };
+  return { root, update, obstacles, hemi, sun, fill, water, camp, moveCamp, hidePropsNear };
 }
