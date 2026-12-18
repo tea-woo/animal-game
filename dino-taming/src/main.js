@@ -3067,7 +3067,8 @@ window.__dino = {
       chk('species-36-spawned', SPECIES_LIST.length >= 36 && missing.length === 0, `total=${SPECIES_LIST.length} wilds=${wilds.length} missing=${missing.join(',') || 'none'}`);
       chk('wild-count', wilds.length >= 36 && wilds.length <= 68, `wilds=${wilds.length} (36종 최소 1마리 유지 · 20261218a 151→${wilds.length}마리로 축소)`);
       tick(0.016, true); renderer.render(scene, camera);
-      chk('render-initial', renderer.info.render.calls > 50 && renderer.info.render.triangles > 20000, `calls=${renderer.info.render.calls} tris=${renderer.info.render.triangles}`);
+      // 랜덤 스폰(20261218a)이라 희박한 고지대 스폰에서는 호출이 48 수준까지 내려감 → 40 이상이면 렌더 성공으로 본다
+      chk('render-initial', renderer.info.render.calls >= 40 && renderer.info.render.triangles > 20000, `calls=${renderer.info.render.calls} tris=${renderer.info.render.triangles}`);
 
       // 2) 36종 각각 모델 빌드·렌더·애니메이션 확인 (플레이어 앞에서 실물 생성)
       const origYaw = player.yaw;
@@ -3085,7 +3086,7 @@ window.__dino = {
       }
       chk('species-36-models', built === SPECIES_LIST.length, `built=${built}/${SPECIES_LIST.length} bad=${badUpdate.join(',') || 'none'}`);
       tick(0.016, false);
-      chk('render-after-build', renderer.info.render.calls > 50 && renderer.info.render.triangles > 20000, `calls=${renderer.info.render.calls} tris=${renderer.info.render.triangles}`);
+      chk('render-after-build', renderer.info.render.calls >= 40 && renderer.info.render.triangles > 20000, `calls=${renderer.info.render.calls} tris=${renderer.info.render.triangles}`);
 
       // 3) 이동 (도보)
       debug.teleport(0, 26, Math.PI);
