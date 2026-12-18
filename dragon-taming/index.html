@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="theme-color" content="#1a1230" />
+<meta name="description" content="DRAGON TAMER — 24종 드래곤을 밥 주고 캡슐로 포획·진화시켜 하늘을 날며 속성 브레스로 싸우는 3D 오픈 월드 모바일 게임" />
+<title>DRAGON TAMER · 3D 드래곤 길들이기</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐉</text></svg>" />
+<link rel="stylesheet" href="./style.css?v=20261218a" />
+<script>
+// iOS Safari 더블탭·핀치 확대 1차 방어선 (모듈 로드 전부터 즉시 차단)
+(function () {
+  var last = 0;
+  document.addEventListener('touchend', function (e) {
+    var now = Date.now();
+    var t = e.target;
+    var ctrl = !!(t && t.closest && t.closest('button, a, input, textarea, select'));
+    if (now - last <= 350 && !ctrl) e.preventDefault();
+    last = now;
+  }, { passive: false });
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (n) {
+    document.addEventListener(n, function (e) { e.preventDefault(); }, { passive: false });
+  });
+  document.addEventListener('touchstart', function (e) { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
+  document.addEventListener('touchmove', function (e) { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
+})();
+</script>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+    "three/": "https://cdn.jsdelivr.net/npm/three@0.169.0/"
+  }
+}
+</script>
+</head>
+<body>
+<div id="app">
+  <canvas id="scene" aria-label="3D 드래곤 월드 화면"></canvas>
+  <div id="tags" aria-hidden="true"></div>
+  <div id="floaters" aria-hidden="true"></div>
+
+  <!-- ── HUD ─────────────────────────────────────────── -->
+  <div id="hud" class="hidden">
+    <div id="top-left">
+      <div id="hp-pill">
+        <span class="hp-ico">❤️</span>
+        <div class="hp-track"><i id="hp-fill"></i></div>
+        <span id="hp-text">100</span>
+      </div>
+      <div id="biome-chip"><span id="biome-ico">🌾</span><span id="biome-name">초원</span></div>
+    </div>
+
+    <div id="focus-card" class="hidden">
+      <div class="fc-head">
+        <b id="fc-name">드래곤</b>
+        <span id="fc-temper" class="temper-chip">순함</span>
+        <span id="fc-diet">🔥</span>
+      </div>
+      <div class="fc-bar"><span class="fc-lbl">체력</span><div class="fc-track"><i id="fc-hp" class="hp"></i></div></div>
+      <div class="fc-bar"><span class="fc-lbl">길들이기</span><div class="fc-track"><i id="fc-tame" class="tame"></i></div><span id="fc-tame-t">0%</span></div>
+      <div id="fc-hint">먹이를 주거나 캡슐을 던져 포획하세요</div>
+    </div>
+
+    <div id="top-right">
+      <button id="btn-craft" type="button" aria-label="제작"><span>🔨</span></button>
+      <button id="btn-party" type="button" aria-label="파티·도감"><span>🐉</span><b id="party-count">0</b></button>
+      <button id="btn-mute" type="button" aria-label="소리 켜기/끄기">🔊</button>
+    </div>
+
+    <div id="toast" class="hidden"></div>
+    <div id="ride-chip" class="hidden"></div>
+
+    <!-- 하단 핫바: 드래곤 먹이·캡슐·자원 (1~7) · 터치하면 손에 들고 다시 누르면 빈손 -->
+    <div id="hotbar" role="toolbar" aria-label="소지품 핫바">
+      <button type="button" class="hb-slot" data-item="meat" title="고기" aria-label="고기" aria-pressed="false"><span class="hb-key" aria-hidden="true">1</span><span class="hb-ico">🍖</span><b class="hb-num" id="res-meat">6</b></button>
+      <button type="button" class="hb-slot" data-item="fish" title="물고기" aria-label="물고기" aria-pressed="false"><span class="hb-key" aria-hidden="true">2</span><span class="hb-ico">🐟</span><b class="hb-num" id="res-fish">6</b></button>
+      <button type="button" class="hb-slot" data-item="ember" title="불꽃열매" aria-label="불꽃열매" aria-pressed="false"><span class="hb-key" aria-hidden="true">3</span><span class="hb-ico">🔥</span><b class="hb-num" id="res-ember">4</b></button>
+      <button type="button" class="hb-slot" data-item="gold" title="황금사과" aria-label="황금사과" aria-pressed="false"><span class="hb-key" aria-hidden="true">4</span><span class="hb-ico">🍎</span><b class="hb-num" id="res-gold">4</b></button>
+      <button type="button" class="hb-slot tool" id="hb-capsule" data-item="capsule" title="드래곤 캡슐" aria-label="드래곤 캡슐" aria-pressed="false"><span class="hb-key" aria-hidden="true">5</span><span class="hb-ico">🔮</span><b class="hb-num" id="res-capsule">5</b></button>
+      <button type="button" class="hb-slot" data-item="wood" title="목재" aria-label="목재" aria-pressed="false"><span class="hb-key" aria-hidden="true">6</span><span class="hb-ico">🪵</span><b class="hb-num" id="res-wood">0</b></button>
+      <button type="button" class="hb-slot" data-item="stone" title="돌" aria-label="돌" aria-pressed="false"><span class="hb-key" aria-hidden="true">7</span><span class="hb-ico">🪨</span><b class="hb-num" id="res-stone">1</b></button>
+    </div>
+
+    <!-- 가상 조이스틱 -->
+    <div id="joy-zone" aria-label="이동 조이스틱">
+      <div id="joy-base"><div id="joy-ring"></div><div id="joy-knob"></div></div>
+    </div>
+
+    <!-- 액션 버튼: 달리기 -->
+    <div id="actions">
+      <div class="act-row row-sprint">
+        <button id="btn-sprint" class="rnd sm sprint" type="button" aria-label="달리기" aria-pressed="false"><span class="ico">🏃</span><span class="lb">달리기</span></button>
+      </div>
+    </div>
+
+    <!-- 탑승 중 조작: 날기(이륙/착륙) · 상승 · 하강 · 브레스 · 내리기 -->
+    <div id="ride-bar" class="hidden">
+      <button id="rb-fly" class="rnd sm fly" type="button" aria-label="날개 펼치기"><span class="ico">🪽</span><span class="lb">날기</span></button>
+      <button id="rb-up" class="rnd sm flyup" type="button" aria-label="상승"><span class="ico">⬆️</span></button>
+      <button id="rb-down" class="rnd sm flyup" type="button" aria-label="하강"><span class="ico">⬇️</span></button>
+      <button id="rb-breath" class="rnd md breath" type="button" aria-label="브레스"><span class="ico">🔥</span><em class="cdt"></em></button>
+      <button id="rb-off" class="rnd sm" type="button" aria-label="내리기"><span class="ico">⬇</span><span class="lb">내리기</span></button>
+    </div>
+  </div>
+
+  <!-- ── 드래곤 상호작용 패널 (탭 / 우클릭) ─────────── -->
+  <div id="interact" class="hidden" role="dialog" aria-label="드래곤 상호작용">
+    <div class="ip-box">
+      <header class="ip-head">
+        <span id="ip-emoji" class="ip-emoji">🐉</span>
+        <div class="ip-title"><b id="ip-name">드래곤</b><span id="ip-sub">Dragon</span></div>
+        <button id="ip-close" type="button" aria-label="닫기">✕</button>
+      </header>
+      <div class="ip-tags">
+        <span id="ip-temper" class="temper-chip gentle">순함</span>
+        <span id="ip-diet" class="ip-pill">🔥 불꽃열매</span>
+        <span id="ip-level" class="ip-pill lv">Lv.1</span>
+        <span id="ip-state" class="ip-pill">야생</span>
+      </div>
+      <div class="fc-bar"><span class="fc-lbl">체력</span><div class="fc-track"><i id="ip-hp" class="hp"></i></div><span class="ip-num" id="ip-hp-t">100/100</span></div>
+      <div class="fc-bar" id="ip-tame-row"><span class="fc-lbl">길들이기</span><div class="fc-track"><i id="ip-tame" class="tame"></i></div><span class="ip-num" id="ip-tame-t">0%</span></div>
+      <div class="fc-bar hidden" id="ip-full-row"><span class="fc-lbl">포만감</span><div class="fc-track"><i id="ip-full" class="full"></i></div><span class="ip-num" id="ip-full-t">0%</span></div>
+      <div class="fc-bar hidden" id="ip-xp-row"><span class="fc-lbl">경험치</span><div class="fc-track"><i id="ip-xp" class="xp"></i></div><span class="ip-num" id="ip-xp-t">0/30</span></div>
+      <p id="ip-hint" class="ip-hint"></p>
+      <div class="ip-foods" id="ip-foods"></div>
+      <div class="ip-actions" id="ip-actions"></div>
+    </div>
+  </div>
+
+  <!-- ── 제작 패널 ───────────────────────────────────── -->
+  <div id="craft-panel" class="hidden" role="dialog" aria-label="제작">
+    <div class="panel-box">
+      <header class="panel-head">
+        <b>🔨 제작</b>
+        <button id="craft-close" type="button" aria-label="닫기">✕</button>
+      </header>
+      <div id="craft-res" class="craft-res"></div>
+      <div id="craft-list" class="craft-list"></div>
+      <p class="craft-tip">🪵 목재와 🪨 돌은 화면의 <b>나무·바위를 탭</b>해 부수면 얻을 수 있어요. 작은 돌은 다가가면 자동으로 주워집니다. <b>🔮 드래곤 캡슐</b>은 약화된 야생 드래곤에게 던져 포획하는 볼!</p>
+    </div>
+  </div>
+
+  <!-- ── 파티 · 도감 패널 ─────────────────────────────── -->
+  <div id="party-panel" class="hidden" role="dialog" aria-label="파티와 도감">
+    <div class="panel-box">
+      <header class="panel-head">
+        <b>🐉 내 드래곤 · 도감</b>
+        <button id="party-close" type="button" aria-label="닫기">✕</button>
+      </header>
+      <div id="party-body" class="panel-body"></div>
+    </div>
+  </div>
+
+  <!-- ── 시작 화면 ───────────────────────────────────── -->
+  <div id="start" class="screen">
+    <div class="start-inner">
+      <div class="title-wrap">
+        <div class="logo">DRAGON<span>TAMER</span></div>
+        <p class="tagline">판타지 오픈 월드 · 24종 드래곤 포획·진화·하늘 비행</p>
+      </div>
+      <div class="start-cards">
+        <div class="scard"><b>🔮 캡슐로 포획!</b><span>야생 드래곤을 약화(HP 80%↓)시키고 🔮 드래곤 캡슐을 던져 포켓몬처럼 잡아요! 파티에서 꺼내기·볼에 넣기.</span></div>
+        <div class="scard"><b>🍖 밥 주기 · 진화</b><span>불꽃열매·황금사과·고기·물고기를 주면 포만감·경험치가 올라요. Lv.3·Lv.5에서 덩치·뿔·날개·오라가 강해지는 진화!</span></div>
+        <div class="scard"><b>🪽 하늘 비행 · 속성 브레스</b><span>안장을 씌워 타고 하늘로! 🔥 불·물·번개·자연·얼음·어둠·우주·황금 브레스와 속성 상성으로 싸워요.</span></div>
+      </div>
+      <div class="species-strip" id="start-species"></div>
+      <!-- 시작 메뉴: 왼쪽 ▶ 플레이(새 월드·매번 다른 스폰) / 오른쪽 🌍 내 월드(저장 이어하기) -->
+      <div class="start-actions">
+        <div class="sa-col">
+          <button id="btn-start" class="start-btn play" type="button">
+            <span class="sa-main"><em class="sa-ico">▶</em><b class="sa-t">플레이</b></span>
+            <span class="sa-sub">새 월드 · 매번 다른 스폰</span>
+          </button>
+          <p class="sa-note" id="play-note">새로운 땅에서 야영지를 차려요</p>
+        </div>
+        <div class="sa-col">
+          <button id="btn-world" class="start-btn world" type="button">
+            <span class="sa-main"><em class="sa-ico">🌍</em><b class="sa-t">내 월드</b></span>
+            <span class="sa-sub">저장한 월드 이어하기</span>
+          </button>
+          <p class="sa-note" id="world-note">아직 저장된 월드가 없어요!</p>
+        </div>
+      </div>
+      <p class="start-foot">왼쪽 조이스틱 이동 · 드래그 카메라 · 대상 탭 상호작용 · 🔨 상단 제작 (PC: WASD / Space 공격 / E 교감 / F 브레스 / G 날기 / B 캡슐 / Q 탑승 / C 제작)</p>
+    </div>
+  </div>
+
+  <!-- ── 로딩 ────────────────────────────────────────── -->
+  <div id="loading" class="screen">
+    <div class="load-box">
+      <div class="logo">DRAGON<span>TAMER</span></div>
+      <div class="load-bar"><i id="load-fill"></i></div>
+      <div class="load-text" id="load-text">판타지 대륙을 준비하는 중…</div>
+    </div>
+  </div>
+
+  <div id="flash"></div>
+  <div id="fatal" class="hidden"><div><b>게임을 불러오지 못했어요</b><p id="fatal-msg"></p><button id="fatal-retry" type="button">다시 시도</button></div></div>
+</div>
+<script type="module" src="./src/main.js?v=20261218a"></script>
+</body>
+</html>
