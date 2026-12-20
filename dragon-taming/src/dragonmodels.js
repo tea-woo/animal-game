@@ -1,8 +1,8 @@
 // DRAGON TAMER — 드래곤 24종 3D 모델 & 절차적 애니메이션 (진화 단계 1~3: 덩치·뿔·날개·오라 강화)
-import THREE from './three.js?v=20261218a';
-import { skinTexture, glowTexture } from './textures.js?v=20261218a';
-import { clamp, lerp, smoothstep, rgb, mixRgb, TAU } from './util.js?v=20261218a';
-import { SPECIES, ELEMENTS, STAGE_MUL } from './species.js?v=20261218a';
+import THREE from './three.js?v=20261220a';
+import { skinTexture, glowTexture } from './textures.js?v=20261220a';
+import { clamp, lerp, smoothstep, rgb, mixRgb, TAU } from './util.js?v=20261220a';
+import { SPECIES, ELEMENTS, STAGE_MUL } from './species.js?v=20261220a';
 
 /* ── 공용 머티리얼·지오메트리 헬퍼 ─────────────────── */
 const vcolMats = {}, colMats = {}, plainMats = {}, glowMats = {};
@@ -504,14 +504,22 @@ function buildDragonRig(spId, stage = 1) {
   const wingRootY = bodyY + 0.5 * bulk;
   const wingRootZ = isWyvern ? 0.3 * bl : 0.32 * bl;
   const wingRootX = (isWyvern ? 0.34 : 0.32) * bulk;
+  const clawHex = new THREE.Color(clawCol[0], clawCol[1], clawCol[2]).getHex();
+  const clawMatW = plainMat(clawHex, { roughness: 0.4 });
+  const featherMat = cfg.wingStyle === 'feather' ? colMat(kind, mixRgb(top, rgb(120, 200, 90), 0.35)) : null;
+  const orientAlong = (m, dx, dy, dz) => {
+    _dir.set(dx, dy, dz).normalize();
+    m.quaternion.setFromUnitVectors(_up, _dir);
+  };
 
   function buildWing(side) {
     const root = new THREE.Group();
     root.position.set(side * wingRootX, wingRootY, wingRootZ);
-    root.scale.x = side;
+    root.scale.x = side; // 좌우 미러. 애니메이션 회전각은 side 부호로 대칭 반전한다
     body.add(root);
 
     // 날개 막 실루엣 (박쥐날개 — 앞 가장자리 활 + 뒤 가장자리 물결)
+    // shape 좌표: x=바깥쪽, y=앞(-)/뒤(+) → rotateX(-90°) 후 3D z = -y (앞 +z, 뒤 -z)
     const pts = [
       [0, -0.26],
       [W * 0.22, -0.46, W * 0.42, -0.4],
@@ -523,51 +531,74 @@ function buildDragonRig(spId, stage = 1) {
       [W * 0.2, 0.58, W * 0.06, 0.78],
       [W * 0.02, 0.62, 0, 0.5],
     ];
-    const geo = wingShapeGeo(pts, 8);
+    const geo = wingShapeGeo(pts, 10);
     addMesh(root, geo, membraneMat);
-    // 팔 뼈대
-    const ex = W * 0.42, wx = W * 0.64;
-    boneBetween(root, boneMat, 0, 0.06, ex, 0.4, 0.055, 0.035);
-    boneBetween(root, boneMat, ex, 0.4, wx, 0.36, 0.045, 0.035);
-    // 손가락 뼈 4개
-    const tips = [[W, 0.06], [W * 0.76, 0.74], [W * 0.52, 0.9], [W * 0.3, 0.84]];
-    for (let i = 0; i < tips.length; i++) boneBetween(root, boneMat, wx, 0.36, tips[i][0], tips[i][1], 0.026, 0.04);
-    // 손목 발톱
-    const claw = addMesh(root, new THREE.ConeGeometry(0.045, 0.26, 5), plainMat(clawCol[0] * 255 ? new THREE.Color(clawCol[0], clawCol[1], clawCol[2]).getHex() : 0xe6d6ac, { roughness: 0.4 }), wx, 0.05, 0.42);
-    claw.rotation.x = Math.PI / 2;
-    // 날개 끝 발톱
-    const tipClaw = addMesh(root, new THREE.ConeGeometry(0.05, 0.3, 5), stage >= 3 ? hornGlowMat : hornMatU, W * 0.99, 0.05, 0.06);
-    tipClaw.rotation.x = Math.PI / 2;
-    // 결정/깃털 장식
+
+    // 3D 좌표 (z: + 앞 / - 뒤). 막의 실제 곡선 꼭짓점과 정확히 맞춘다
+    const sh = [0, 0.24];            // 어깨 (앞 가장자리 뿌리)
+    const el = [W * 0.42, 0.4];      // 팔꿈치 = 앞 가장자리 첫 곡선 끝점
+    const wr = [W * 0.64, 0.36];     // 손목 = 앞 가장자리 두 번째 곡선 끝점
+    const tips = [                    // 손가락 끝 = 막 뒷가장자리 꼭짓점 (shape y → -z)
+      [W * 1.0, -0.06],              // 날개 끝 (앞 가장자리 끝)
+      [W * 0.76, -0.74],
+      [W * 0.52, -0.9],
+      [W * 0.3, -0.84],
+    ];
+    // 팔 뼈대: 어깨 → 팔꿈치 → 손목 (앞 가장자리 곡선을 따라)
+    boneBetween(root, boneMat, sh[0], sh[1], el[0], el[1], 0.055, 0.035);
+    boneBetween(root, boneMat, el[0], el[1], wr[0], wr[1], 0.045, 0.035);
+    // 손가락 뼈 4개: 손목 → 실제 막의 손가락 끝 4곳
+    for (const [tx, tz] of tips) boneBetween(root, boneMat, wr[0], wr[1], tx, tz, 0.026, 0.04);
+    // 손목 발톱 (앞 바깥쪽 위를 향해 살짝 뻗침)
+    const thumb = addMesh(root, new THREE.ConeGeometry(0.045, 0.28, 5), clawMatW, wr[0] + 0.06, 0.07, wr[1] + 0.11);
+    orientAlong(thumb, 0.45, 0.22, 0.86);
+    // 날개 끝 발톱 (실제 날개 끝에서 손목→끝 방향으로 이어짐)
+    {
+      const dx = tips[0][0] - wr[0], dz = tips[0][1] - wr[1];
+      const dl = Math.hypot(dx, dz) || 1, ux = dx / dl, uz = dz / dl;
+      const tc = addMesh(root, new THREE.ConeGeometry(0.05, 0.32, 5), stage >= 3 ? hornGlowMat : hornMatU, tips[0][0] + ux * 0.1, 0.06, tips[0][1] + uz * 0.1);
+      orientAlong(tc, ux, 0.12, uz);
+    }
+    // 속성별 장식 — 실제 손가락 끝(tips[1..3])에 손목→끝 방향으로 붙인다
+    const tipDir = (i) => {
+      const dx = tips[i][0] - wr[0], dz = tips[i][1] - wr[1];
+      const dl = Math.hypot(dx, dz) || 1;
+      return [dx / dl, dz / dl];
+    };
     if (cfg.wingStyle === 'crystal') {
-      for (const [tx, tz, h] of [[W * 0.76, 0.74, 0.32], [W * 0.52, 0.9, 0.28], [W * 0.3, 0.84, 0.22]]) {
-        const c = addMesh(root, crystalGeo(), glowMat(glowHex, 1.2 + (stage - 1) * 0.3), tx, 0.05, -tz);
-        c.scale.set(0.09, h, 0.09); c.rotation.x = 0.6;
+      const hs = [0.32, 0.27, 0.22];
+      for (let i = 1; i < 4; i++) {
+        const [ux, uz] = tipDir(i), h = hs[i - 1], [tx, tz] = tips[i];
+        const c = addMesh(root, crystalGeo(), glowMat(glowHex, 1.2 + (stage - 1) * 0.3), tx + ux * h * 0.5, 0.045, tz + uz * h * 0.5);
+        c.scale.set(0.085, h, 0.085);
+        orientAlong(c, ux, 0.14, uz);
+        const c2 = addMesh(root, crystalGeo(), glowMat(glowHex, 1.0 + (stage - 1) * 0.3), tx + ux * 0.05 - uz * 0.1, 0.03, tz + uz * 0.05 + ux * 0.1);
+        c2.scale.set(0.045, h * 0.5, 0.045);
+        orientAlong(c2, ux - uz * 0.35, 0.1, uz + ux * 0.35);
       }
     } else if (cfg.wingStyle === 'feather') {
-      for (const [tx, tz, h] of [[W * 0.76, 0.66, 0.36], [W * 0.52, 0.8, 0.34], [W * 0.3, 0.74, 0.28]]) {
-        const f = addMesh(root, new THREE.ConeGeometry(0.12, h, 4), colMat(kind, mixRgb(top, rgb(120, 200, 90), 0.35)), tx, 0.02, -tz);
-        f.rotation.x = Math.PI / 2 - 0.2; f.scale.z = 0.35;
+      const hs = [0.42, 0.4, 0.34];
+      for (let i = 1; i < 4; i++) {
+        const [ux, uz] = tipDir(i), h = hs[i - 1], [tx, tz] = tips[i];
+        for (const [ang, sc] of [[-0.22, 1.0], [0.2, 0.82]]) {
+          const ca = Math.cos(ang), sa = Math.sin(ang);
+          const fx = ux * ca - uz * sa, fz = ux * sa + uz * ca;
+          const fh = h * sc;
+          const f = addMesh(root, new THREE.ConeGeometry(0.11, fh, 4), featherMat, tx + fx * fh * 0.3, 0.03 + (sc < 1 ? 0.015 : 0), tz + fz * fh * 0.3);
+          orientAlong(f, fx, 0.06, fz);
+          f.scale.set(1, 1, 0.36); // 납작한 깃털 (수직 두께만 얇게)
+        }
       }
     } else if (cfg.wingStyle === 'storm') {
-      for (const [tx, tz] of [[W * 0.76, 0.62], [W * 0.52, 0.78]]) {
-        const s = addMesh(root, new THREE.ConeGeometry(0.05, 0.34, 4), glowMat(glowHex, 1.6), tx, 0.04, -tz);
-        s.rotation.x = Math.PI / 2; s.rotation.z = 0.3;
+      const hs = [0.38, 0.34, 0.28];
+      for (let i = 1; i < 4; i++) {
+        const [ux, uz] = tipDir(i), h = hs[i - 1], [tx, tz] = tips[i];
+        const s = addMesh(root, new THREE.ConeGeometry(0.05, h, 4), glowMat(glowHex, 1.6), tx + ux * h * 0.3, 0.05, tz + uz * h * 0.3);
+        orientAlong(s, ux, 0.16, uz);
+        s.scale.set(1, 1, 0.6);
       }
     }
-    const elbow = new THREE.Group();
-    elbow.position.set(ex, 0, 0);
-    root.add(elbow);
-    // 바깥쪽 날개 막 (팔꿈치부터 펼쳐지는 두 번째 조각 — 퍼덕일 때 접힘 표현)
-    const outerPts = [
-      [0, -0.42],
-      [W * 0.16, -0.44, W * 0.36, -0.4],
-      [W * 0.24, 0.1, W * 0.36, 0.34],
-      [W * 0.2, 0.26, W * 0.14, 0.5],
-      [W * 0.04, 0.3, 0, 0.3],
-    ];
-    addMesh(elbow, wingShapeGeo(outerPts, 5), membraneMat).position.set(0, 0.004, 0);
-    return { root, elbow };
+    return { root, side };
   }
   const wL = buildWing(-1), wR = buildWing(1);
 
@@ -624,22 +655,24 @@ function buildDragonRig(spId, stage = 1) {
       }
     }
 
-    // 날개: 지상 접힘 ↔ 비행 퍼덕임 ↔ 포효/브레스 활짝
+    // 날개: 지상 반접힘 ↔ 비행 퍼덕임 ↔ 포효/브레스 활짝 (좌우는 side 부호로 대칭 회전)
     const acting = rig.act.name;
-    let foldY = 1.18, foldZ = -0.16, elbY = 0.62, elbZ = 0.12;
+    let foldY = 0.92, foldZ = -0.12;
     if (flying) {
-      const flap = Math.sin(t * 7.0) * 0.62 + 0.14;
-      foldY = 0.16; foldZ = flap; elbY = 0.22; elbZ = Math.sin(t * 7.0 - 0.7) * 0.48 + 0.08;
+      const beat = t * 6.6;
+      foldY = 0.14 + Math.sin(beat + 0.5) * 0.05;
+      foldZ = Math.sin(beat) * 0.56 + 0.14;
     } else if (acting === 'roar' || acting === 'breath' || state.spread) {
       const e = acting ? bump(actP(rig)) : 1;
-      foldY = lerp(1.18, 0.42, e); foldZ = lerp(-0.16, 0.36, e); elbY = lerp(0.62, 0.2, e); elbZ = lerp(0.12, 0.14, e);
+      foldY = lerp(0.92, 0.3, e); foldZ = lerp(-0.12, 0.42, e);
+    } else if (gait > 0.05) {
+      foldZ += Math.sin(ph * 2) * 0.035 * gait;
     }
     const k = 1 - Math.exp(-11 * dt);
     for (const w of [wL, wR]) {
-      w.root.rotation.y = lerp(w.root.rotation.y, foldY, k);
-      w.root.rotation.z = lerp(w.root.rotation.z, foldZ, k);
-      w.elbow.rotation.y = lerp(w.elbow.rotation.y, elbY, k);
-      w.elbow.rotation.z = lerp(w.elbow.rotation.z, elbZ, k);
+      const sgn = w.side;
+      w.root.rotation.y = lerp(w.root.rotation.y, sgn * foldY, k);
+      w.root.rotation.z = lerp(w.root.rotation.z, sgn * foldZ, k);
     }
 
     // 몸통·꼬리·목·머리
@@ -679,7 +712,7 @@ function buildDragonRig(spId, stage = 1) {
     if (exhausted) {
       body.position.y = bodyBaseY - 0.42;
       neckBase.rotation.x = 0.32; head.rotation.x = 0.3; jaw.rotation.x = 0.22;
-      for (const w of [wL, wR]) { w.root.rotation.y = 1.3; w.root.rotation.z = -0.6; w.elbow.rotation.y = 0.8; w.elbow.rotation.z = -0.15; }
+      for (const w of [wL, wR]) { w.root.rotation.y = w.side * 1.25; w.root.rotation.z = w.side * -0.5; }
     }
     if (aura) aura.material.opacity = (stage >= 3 ? 0.24 : 0.16) + Math.sin(t * 2.6) * 0.045;
     if (orbit) orbit.rotation.y = t * 1.15;

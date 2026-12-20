@@ -1,16 +1,16 @@
 // DRAGON TAMER — 메인 게임 루프 (탐험·채집·밥 주기·캡슐 포획·진화·속성 상성·탑승·하늘 비행·브레스·도감·저장)
-import THREE from './three.js?v=20261218a';
-import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261218a';
+import THREE from './three.js?v=20261220a';
+import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261220a';
 import {
   buildWorld, heightAt, biomeAt, WORLD, BIOMES, isDeepWater, riverDist, RIVER,
   makeEmberFruit, makeGoldAppleTree, makeFishPickup, makeMeatChunk, makeStonePickup,
   makePine, makeBroadleaf, makePalm, makeRock,
-} from './world.js?v=20261218a';
-import { SPECIES, SPECIES_LIST, TEMPERS, FOODS, ELEMENTS, DIET_ORDER, EVOLVE_LEVELS, STAGE_MUL, typeMultiplier, typeNote } from './species.js?v=20261218a';
-import { buildDragon } from './dragonmodels.js?v=20261218a';
-import { buildExplorer, installZoomGuards } from './player.js?v=20261218a';
-import { Sfx } from './audio.js?v=20261218a';
-import { heartTexture, glowTexture } from './textures.js?v=20261218a';
+} from './world.js?v=20261220a';
+import { SPECIES, SPECIES_LIST, TEMPERS, FOODS, ELEMENTS, DIET_ORDER, EVOLVE_LEVELS, STAGE_MUL, typeMultiplier, typeNote } from './species.js?v=20261220a';
+import { buildDragon } from './dragonmodels.js?v=20261220a';
+import { buildExplorer, installZoomGuards } from './player.js?v=20261220a';
+import { Sfx } from './audio.js?v=20261220a';
+import { heartTexture, glowTexture } from './textures.js?v=20261220a';
 
 /* ── 전역 상태 ───────────────────────────────────────── */
 let renderer, scene, camera, world, sfx, explorer;
@@ -842,10 +842,23 @@ function attackTarget(e) {
   if (d > reach) { toast('⚔️ 조금 더 가까이 다가가서 공격하세요!', 1.8); sfx.deny(); return false; }
   player.yaw = yawTo(player.pos.x, player.pos.z, e.pos.x, e.pos.z);
   cooldowns.attack = 0;
+  const hadItem = !!player.heldItem;
   pressAttack();
   _ipKey = '';
   renderInteract(true);
+  if (!hadItem && !player.riding && dom.ipHint) {
+    dom.ipHint.textContent = '⚠️ 핫바 아이템 없이 때리면 대미지가 들어가지 않아요! 패널을 닫고(✕) 하단 핫바에서 🪨 돌 · 🪵 목재를 든 뒤 다시 약화시키세요.';
+    dom.ipHint.classList.add('warn');
+  }
   return true;
+}
+// 도보 공격은 핫바에서 아이템을 들고 있어야만 약화 대미지가 들어간다
+function attackDamageForHeld() {
+  const h = player.heldItem;
+  if (!h) return 0;
+  if (h === 'stone' || h === 'wood') return app.craft.axe > 0 ? 30 : 20;
+  if (h === 'axe') return 30;
+  return 6; // 먹이류·캡슐 등은 소량 약화
 }
 function pressAttack() {
   if (app.screen !== 'play') return;
@@ -853,6 +866,12 @@ function pressAttack() {
   if (cooldowns.attack > 0) return;
   cooldowns.attack = 0.5;
   explorer.swing();
+  const dmg = attackDamageForHeld();
+  if (!player.heldItem || dmg <= 0) {
+    toast('먼저 하단 핫바에서 아이템을 들어야 때릴 수 있어요! (🪨 돌·🪵 목재 등)', 2.2);
+    sfx.deny();
+    return;
+  }
   const fxx = Math.sin(player.yaw), fzz = Math.cos(player.yaw);
   let hit = false;
   for (const w of wilds) {
@@ -860,10 +879,13 @@ function pressAttack() {
     const dx = w.pos.x - player.pos.x, dz = w.pos.z - player.pos.z; const d = Math.hypot(dx, dz) || 1;
     if (d > 4.2 + w.radius * 0.9) continue;
     if ((dx / d) * fxx + (dz / d) * fzz < 0.2) continue;
-    damageWild(w, Math.round(16 * (app.craft.axe > 0 ? 1.25 : 1)), player.pos, 2.2);
+    damageWild(w, dmg, player.pos, 2.2);
     hit = true;
   }
-  if (hit) sfx.hit(); else sfx.throw_();
+  if (hit) {
+    sfx.hit();
+    if (dom.toast && /핫바에서 아이템을 들어야/.test(dom.toast.textContent)) { app.toastT = 0; dom.toast.classList.remove('show'); }
+  } else sfx.throw_();
 }
 function ridingAttack() {
   const e = player.riding; if (!e) return;
@@ -1711,7 +1733,7 @@ function updateHUD(dt) {
     const fcHpPct = Math.round(f.hp / f.maxHp * 100);
     const hint = fcCanTame
       ? (f.exhausted ? '💫 기절 상태! 지금 🔮 캡슐을 던지면 포획 확률 최고!' : '💚 길들이기 가능! 🔮 캡슐을 던지거나 먹이·🤝 교감하세요')
-      : `💪 아직 기운이 넘쳐요 — 먼저 공격으로 약화시키세요! (HP ${fcHpPct}%)`;
+      : `💪 아직 기운이 넘쳐요 — ${player.heldItem ? '' : '하단 핫바에서 아이템을 들고 '}공격으로 약화시키세요! (HP ${fcHpPct}%)`;
     const key = f.uid + '|' + Math.round(f.hp) + '|' + Math.round(f.tame) + '|' + f.exhausted + '|' + hint;
     dom.fcHint.classList.toggle('tameable', fcCanTame);
     if (key !== _lastFocusText) {
@@ -1737,7 +1759,7 @@ function updateHUD(dt) {
   updateButtonCooldowns();
   if (ipTarget) {
     const e = ipTarget.e;
-    const key = `${e.tamed}|${e.mode}|${e.out}|${e.exhausted}|${e.stun > 0}|${app.selFood}|${player.riding === e}|${Math.round(e.full)}|${player.inv.meat},${player.inv.fish},${player.inv.ember},${player.inv.gold},${player.inv.capsule}`;
+    const key = `${e.tamed}|${e.mode}|${e.out}|${e.exhausted}|${e.stun > 0}|${app.selFood}|${player.riding === e}|${Math.round(e.full)}|${player.heldItem || ''}|${player.inv.meat},${player.inv.fish},${player.inv.ember},${player.inv.gold},${player.inv.capsule}`;
     if (key !== _ipKey) { _ipKey = key; renderInteract(true); } else renderInteract(false);
   }
   if (app.toastT > 0) { app.toastT -= dt; if (app.toastT <= 0) dom.toast.classList.remove('show'); }
@@ -1906,8 +1928,9 @@ function renderInteract(full) {
     dom.ipHint.textContent = e.tamed
       ? `${DIET_LABEL[sp.diet]}을(를) 주면 포만감·HP 회복 + 경험치! ${nextEv ? `Lv.${nextEv}에서 ${e.stage === 1 ? '진화' : '초진화'}!` : '최종 초진화 완료 ✦'} (포만감이 0이면 경험치를 못 얻어요)`
       : e.exhausted ? `💫 지쳐 쓰러진 상태! 지금 🔮 캡슐을 던지면 포획 확률이 최고예요. ${DIET_LABEL[sp.diet]}을(를) 먹이거나 🤝 교감해도 좋아요.`
-      : !canTameNow(e) ? `💪 아직 기운이 넘쳐요! 먼저 공격으로 HP를 80% 이하로 낮춰야 포획·길들이기가 가능해요. (현재 HP ${ipHpPct}%)`
+      : !canTameNow(e) ? `💪 아직 기운이 넘쳐요! ${player.heldItem ? '' : '하단 핫바에서 아이템을 들고 '}공격으로 HP를 80% 이하로 낮춰야 포획·길들이기가 가능해요. (현재 HP ${ipHpPct}%)`
       : `💚 길들이기 가능! 약화됨 — 🔮 캡슐을 던지거나 ${DIET_LABEL[sp.diet]}을(를) 먹이거나 곁에서 🤝 교감하세요.`;
+    dom.ipHint.classList.remove('warn');
     dom.ipFoods.innerHTML = DIET_ORDER.map((f) => {
       const fd = FOODS[f], n = player.inv[f] || 0;
       return `<button class="ip-food ${app.selFood === f ? 'sel' : ''} ${sp.diet === f ? 'fav' : ''} ${n <= 0 ? 'empty' : ''}" data-food="${f}"><span class="fi">${fd.icon}</span>${f === 'gold' ? '사과' : f === 'ember' ? '열매' : fd.name}<small>${n}</small></button>`;
@@ -1924,7 +1947,7 @@ function renderInteract(full) {
       dom.ipActions.innerHTML = `
         <button class="ip-btn primary" data-iact="feed">${FOODS[sp.diet].icon} 길들이기 · 먹이 주기</button>
         <button class="ip-btn blue" data-iact="capsule">🔮 캡슐로 포획 (${player.inv.capsule || 0}개)</button>
-        <button class="ip-btn red" data-iact="attack">⚔️ 약화시키기</button>
+        <button class="ip-btn red" data-iact="attack">⚔️ 약화시키기${player.heldItem ? ` · ${HELD_LABELS[player.heldItem] || player.heldItem}` : ' · 핫바 아이템 필요'}</button>
         <button class="ip-btn ghost" data-iact="bond">🤝 교감하기</button>
         <button class="ip-btn ghost" data-iact="close">닫기</button>`;
     }
@@ -3048,10 +3071,64 @@ window.__dragon = {
         chk('craft-feed', feedOk && player.inv.meat === m0 + 4 && player.inv.fish === f0 + 4, `meat ${m0}→${player.inv.meat} fish ${f0}→${player.inv.fish}`);
       }
 
+      // 4b) 야생 드래곤 도보 약화는 핫바에서 아이템을 든 상태에서만 (빈손 공격 차단 → 아이템 장착 시 HP 감소)
+      {
+        const tw = wilds.find((w) => w.sp.id === 'infernodrake' && !w.captured) || wilds.slice().sort((a, b) => b.maxHp - a.maxHp)[0];
+        let emptyBlocked = false, emptyToast = '', stoneDmg = 0, axeDmg = 0, foodDmg = 0;
+        if (tw) {
+          const keepHp = tw.hp, keepAxe = app.craft.axe, keepHeld = player.heldItem, keepInv = { ...player.inv };
+          const near = wilds.filter((w) => w !== tw && Math.hypot(w.pos.x - tw.pos.x, w.pos.z - tw.pos.z) < 14).map((w) => ({ w, hp: w.hp, exhausted: w.exhausted, state: w.state }));
+          const face = () => { const tx = tw.pos.x + 3, tz = tw.pos.z + 3; debug.teleport(tx, tz, yawTo(tx, tz, tw.pos.x, tw.pos.z)); tick(1 / 60, true); };
+          const resetTw = () => { tw.hp = tw.maxHp; tw.exhausted = false; tw.captured = false; tw.state = 'idle'; tw.stun = 0; tw.retaliateT = 0; tw.fleeT = 0; };
+          const hitTw = () => { face(); cooldowns.attack = 0; pressAttack(); };
+          player.inv.stone = Math.max(1, player.inv.stone || 0);
+          player.inv.wood = Math.max(1, player.inv.wood || 0);
+          player.inv.meat = Math.max(1, player.inv.meat || 0);
+          // 빈손 공격 → 대미지 0 + 안내 토스트 (Space/도보 공격)
+          player.heldItem = null; syncHeldItem();
+          resetTw(); face();
+          dom.toast.textContent = '';
+          const hp0 = tw.hp;
+          hitTw();
+          const blockPress = tw.hp === hp0 && /핫바/.test(dom.toast.textContent) && /아이템/.test(dom.toast.textContent);
+          const blockToast = dom.toast.textContent;
+          // 드래곤 탭 → 상호작용 패널의 '약화시키기'(attackTarget) 경로도 빈손 차단
+          resetTw(); face(); dom.toast.textContent = '';
+          cooldowns.attack = 0;
+          const atEmpty = attackTarget(tw);
+          const blockPanel = atEmpty === true && tw.hp === hp0 && /핫바/.test(dom.toast.textContent);
+          emptyBlocked = blockPress && blockPanel;
+          emptyToast = blockToast;
+          // 돌을 들고(도끼 제작 전) → 기본 도구 대미지 (패널 약화시키기 경로)
+          app.craft.axe = 0;
+          resetTw(); face(); player.heldItem = 'stone'; syncHeldItem();
+          cooldowns.attack = 0;
+          const hp1 = tw.hp; const atStone = attackTarget(tw); stoneDmg = hp1 - tw.hp;
+          // 돌도끼 제작 완료 + 돌을 들고 → 더 강한 대미지
+          app.craft.axe = 1;
+          resetTw(); player.heldItem = 'stone'; syncHeldItem();
+          const hp2 = tw.hp; hitTw(); axeDmg = hp2 - tw.hp;
+          // 먹이(고기)를 들고 → 소량 약화
+          resetTw(); player.heldItem = 'meat'; syncHeldItem();
+          const hp3 = tw.hp; hitTw(); foodDmg = hp3 - tw.hp;
+          // 상태 복원
+          for (const n of near) { n.w.hp = n.hp; n.w.exhausted = n.exhausted; n.w.state = n.state; }
+          tw.hp = keepHp; tw.state = 'idle'; tw.retaliateT = 0; tw.fleeT = 0; tw.stun = 0; tw.exhausted = false;
+          app.craft.axe = keepAxe;
+          player.inv = { ...keepInv }; player.heldItem = keepHeld; syncHeldItem();
+          cooldowns.attack = 0;
+        }
+        chk('weaken-requires-hotbar-item', !!tw && emptyBlocked && stoneDmg > 0 && axeDmg > stoneDmg && foodDmg > 0 && foodDmg < stoneDmg,
+          `emptyBlocked=${emptyBlocked} emptyToast=${emptyToast} stoneDmg=${stoneDmg} axeDmg=${axeDmg} foodDmg=${foodDmg} target=${tw && tw.sp.id}`);
+      }
+
       // 5) 약화 필수 규칙 + 먹이로 길들이기 (불꽃열매 좋아하는 파이어 드래곤)
       const fl = wilds.find((w) => w.sp.id === 'flamedragon' && !w.exhausted && !w.captured);
       let tameAfterFood = 0, blockHealthy = false, healthyToast = '', hpRatioAfterHit = 1;
       if (fl) {
+        const heldBefore5 = player.heldItem;
+        player.inv.stone = Math.max(1, player.inv.stone || 0);
+        player.heldItem = 'stone'; syncHeldItem();
         const rtx = fl.pos.x + 3, rtz = fl.pos.z + 3;
         debug.teleport(rtx, rtz, yawTo(rtx, rtz, fl.pos.x, fl.pos.z));
         tick(1 / 60, true);
@@ -3078,6 +3155,7 @@ window.__dragon = {
         if (player.inv.ember === invE0) { cooldowns.food = 0; throwFood('ember'); }
         for (let i = 0; i < 360 && tameAfterFood === 0; i++) { tick(1 / 30, true); tameAfterFood = fl.tame; }
         tameAfterFood = fl.tame;
+        player.heldItem = heldBefore5; syncHeldItem();
       }
       chk('weaken-required-block', blockHealthy, `blocked=${blockHealthy} toast=${healthyToast}`);
       chk('weaken-hp-ratio', hpRatioAfterHit <= TAME_HP_RATIO + 1e-6, `hpRatio=${(hpRatioAfterHit * 100).toFixed(0)}% after attack`);
@@ -3102,6 +3180,9 @@ window.__dragon = {
         cooldowns.feed = 0;
         const r0 = feedEntity(gw, gw.sp.diet);
         healthyBlocked = r0 === false && gw.tame === tame0 && player.inv.fish === invFBefore && /약화/.test(dom.toast.textContent);
+        const heldBefore5b = player.heldItem;
+        player.inv.stone = Math.max(1, player.inv.stone || 0);
+        player.heldItem = 'stone'; syncHeldItem();
         for (let i = 0; i < 12 && gw.hp > gw.maxHp * TAME_HP_RATIO; i++) {
           const tx = gw.pos.x + 3, tz = gw.pos.z + 3;
           debug.teleport(tx, tz, yawTo(tx, tz, gw.pos.x, gw.pos.z));
@@ -3112,6 +3193,7 @@ window.__dragon = {
         }
         openInteract({ kind: 'dino', e: gw });
         panelTameable = /길들이기 가능/.test(dom.ipState.textContent) && /길들이기 가능/.test(dom.ipHint.textContent);
+        player.heldItem = heldBefore5b; syncHeldItem();
         const invMeat0 = player.inv.meat;
         cooldowns.feed = 0;
         const r1 = feedEntity(gw, 'meat');

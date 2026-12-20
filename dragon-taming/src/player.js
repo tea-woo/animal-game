@@ -1,5 +1,5 @@
 // DRAGON TAMER — 드래곤 기수 플레이어 모델 (걷기·공격·탑승 자세)
-import THREE from './three.js?v=20261218a';
+import THREE from './three.js?v=20261220a';
 
 // iOS Safari는 viewport user-scalable=no를 무시하므로 터치 이벤트 레벨에서 더블탭·핀치 확대를 완전 차단한다.
 // (index.html 인라인 가드 + style.css touch-action + 본 가드의 3중 방어)
