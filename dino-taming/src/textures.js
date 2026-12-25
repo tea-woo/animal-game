@@ -1,5 +1,5 @@
 // DINO TAMER — 절차적 캔버스 텍스처 (피부 비늘·무늬, 지면, 빛망울, 하늘, 구름, 하트)
-import THREE from './three.js?v=20261225a';
+import THREE from './three.js?v=20261225b';
 
 function cv(w, h) {
   const c = document.createElement('canvas');
@@ -143,34 +143,33 @@ export function skinTexture(kind = 'scales') {
 }
 
 export function groundTexture() {
+  // 20261225b: 바닥에 그어져 있던 진한 복셀 격자(32px 블록 + 경계선) 제거 —
+  // 계단식 블록 지형(flatShading)은 지오메트리가 담당하고, 텍스처는 경계선 없는 은은한 색 얼룩·풀결만 남긴다.
   const W = 512, H = 512;
   const c = cv(W, H);
   const g = c.getContext('2d');
   g.fillStyle = '#e9e9e2';
   g.fillRect(0, 0, W, H);
+  const TAU2 = Math.PI * 2;
+  // 이음매 없이 타일링되도록 가장자리에서 넘치는 얼룩은 반대편에도 그린다 (선·경계 없음)
   for (let i = 0; i < 420; i++) {
-    g.beginPath();
-    g.ellipse(Math.random() * W, Math.random() * H, 6 + Math.random() * 26, 4 + Math.random() * 16, Math.random() * 3, 0, Math.PI * 2);
-    g.fillStyle = Math.random() < 0.55 ? 'rgba(70,80,50,0.10)' : 'rgba(255,255,240,0.09)';
-    g.fill();
-  }
-  // 풀결
-  for (let i = 0; i < 900; i++) {
     const x = Math.random() * W, y = Math.random() * H;
-    g.strokeStyle = Math.random() < 0.6 ? 'rgba(40,70,30,0.16)' : 'rgba(120,140,70,0.16)';
+    const rx = 6 + Math.random() * 26, ry = 4 + Math.random() * 16, rot = Math.random() * 3;
+    g.fillStyle = Math.random() < 0.55 ? 'rgba(70,80,50,0.075)' : 'rgba(255,255,240,0.065)';
+    for (const ox of [-W, 0, W]) for (const oy of [-H, 0, H]) {
+      const px = x + ox, py = y + oy;
+      if (px + rx < 0 || px - rx > W || py + rx < 0 || py - rx > H) continue;
+      g.beginPath();
+      g.ellipse(px, py, rx, ry, rot, 0, TAU2);
+      g.fill();
+    }
+  }
+  // 풀결 — 짧은 은은한 풀잎 결 (가장자리에서 잘리지 않게 안쪽에만)
+  for (let i = 0; i < 900; i++) {
+    const x = 8 + Math.random() * (W - 16), y = 14 + Math.random() * (H - 20);
+    g.strokeStyle = Math.random() < 0.6 ? 'rgba(40,70,30,0.11)' : 'rgba(120,140,70,0.11)';
     g.lineWidth = 1 + Math.random();
     g.beginPath(); g.moveTo(x, y); g.lineTo(x + (Math.random() - 0.5) * 6, y - 4 - Math.random() * 7); g.stroke();
-  }
-  // 20261225a: 네모네모 복셀 격자무늬 — 32px 블록 타일마다 밝고 어두운 사각 패턴 + 경계선
-  for (let gy = 0; gy < H; gy += 32) {
-    for (let gx = 0; gx < W; gx += 32) {
-      const odd = ((gx / 32) + (gy / 32)) % 2;
-      g.fillStyle = odd ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.035)';
-      g.fillRect(gx, gy, 32, 32);
-      g.strokeStyle = 'rgba(20,30,10,0.16)';
-      g.lineWidth = 2;
-      g.strokeRect(gx + 1, gy + 1, 30, 30);
-    }
   }
   return tex(c, 58);
 }

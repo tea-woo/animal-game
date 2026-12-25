@@ -1,16 +1,16 @@
 // DINO TAMER — 메인 게임 루프 (탐험·채집·길들이기·탑승·스킬·성격 AI·바이옴·해양)
-import THREE from './three.js?v=20261225a';
-import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261225a';
+import THREE from './three.js?v=20261225b';
+import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261225b';
 import {
   buildWorld, heightAt, biomeAt, WORLD, BIOMES, isDeepWater, riverDist, RIVER,
   makeCarrot, makeCabbage, makePumpkin, makeBerryBush, makeFernShoot, makeAvocado,
   makePine, makeBroadleaf, makePalm, makeDeadTree, makeRock,
-} from './world.js?v=20261225a';
-import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261225a';
-import { buildDino } from './dinomodels.js?v=20261225a';
-import { buildExplorer, installZoomGuards } from './player.js?v=20261225a';
-import { Sfx } from './audio.js?v=20261225a';
-import { heartTexture, glowTexture } from './textures.js?v=20261225a';
+} from './world.js?v=20261225b';
+import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261225b';
+import { buildDino } from './dinomodels.js?v=20261225b';
+import { buildExplorer, installZoomGuards } from './player.js?v=20261225b';
+import { Sfx } from './audio.js?v=20261225b';
+import { heartTexture, glowTexture } from './textures.js?v=20261225b';
 
 /* ── 전역 상태 ───────────────────────────────────────── */
 let renderer, scene, camera, world, sfx, explorer;
@@ -83,6 +83,120 @@ function findLandNear(x, z, maxR = 60) {
   }
   return { x: 0, z: 6 };
 }
+
+/* ── 20261225b: 장애물 충돌 (나무·바위·야영지 소품·채집 노드) ────────────
+   - 정적 소품(약 900개)은 16m 공간 해시 그리드로 후보만 추려 검사하고,
+     야영지 소품(5개)과 채집 노드(46개)는 소량이라 거리 제곱 선형 검사만 한다.
+   - 원-원 밀어내기라 장애물 가장자리를 따라 자연스럽게 미끄러진다. */
+const COLL_CELL = 16;
+const collGrid = new Map();
+const collKey = (cx, cz) => (cx + 256) * 512 + (cz + 256);
+let collStaticCount = 0;
+function initCollision() {
+  collGrid.clear(); collStaticCount = 0;
+  if (!world || !world.colliders) return 0;
+  for (const c of world.colliders) {
+    if (c.camp) continue;
+    if (!(c.r > 0)) continue;
+    c.active = true;
+    const cx = Math.floor(c.x / COLL_CELL), cz = Math.floor(c.z / COLL_CELL);
+    const k = collKey(cx, cz);
+    let arr = collGrid.get(k);
+    if (!arr) { arr = []; collGrid.set(k, arr); }
+    arr.push(c);
+    collStaticCount++;
+  }
+  return collStaticCount;
+}
+function pushOutCircle(p, c, radius, cr) {
+  const rr = (cr !== undefined ? cr : c.r) + radius;
+  const dx = p.x - c.x, dz = p.z - c.z;
+  const d2 = dx * dx + dz * dz;
+  if (d2 >= rr * rr) return false;
+  if (d2 > 1e-8) {
+    const d = Math.sqrt(d2), push = rr - d;
+    p.x += (dx / d) * push; p.z += (dz / d) * push;
+  } else {
+    p.x += rr; // 장애물 중심과 정확히 겹치면 오른쪽으로 밀어냄
+  }
+  return true;
+}
+/** ent(또는 {x,z})를 장애물 밖으로 밀어낸다. opts.airAlt > 2.2(비행 고도)면 지상 장애물을 넘어간다. */
+function resolveObstacles(ent, radius = 0.45, opts = {}) {
+  const p = ent && ent.pos ? ent.pos : ent;
+  if (!p || !isFinite(p.x) || !isFinite(p.z)) return false;
+  if (opts.airAlt > 2.2) return false;
+  const R = radius > 0 ? radius : 0.45;
+  const cx = Math.floor(p.x / COLL_CELL), cz = Math.floor(p.z / COLL_CELL);
+  let near = null;
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+    const arr = collGrid.get(collKey(cx + i, cz + j));
+    if (!arr) continue;
+    if (!near) near = [];
+    for (let k = 0; k < arr.length; k++) near.push(arr[k]);
+  }
+  const camp = (world && world.campColliders) || null;
+  let any = false;
+  for (let iter = 0; iter < 2; iter++) {
+    let moved = false;
+    if (near) for (let k = 0; k < near.length; k++) {
+      const c = near[k];
+      if (c.active === false) continue;
+      if (pushOutCircle(p, c, R)) moved = true;
+    }
+    if (camp) for (let k = 0; k < camp.length; k++) if (pushOutCircle(p, camp[k], R)) moved = true;
+    // 채집 노드 — 부서져서 재생 대기 중(!alive)에는 충돌 없음, 재생되면 다시 막힌다
+    for (let k = 0; k < nodes.length; k++) {
+      const n = nodes[k];
+      if (!n.alive || !(n.colR > 0)) continue;
+      if (pushOutCircle(p, n, R, n.colR)) moved = true;
+    }
+    if (moved) any = true; else break;
+  }
+  return any;
+}
+function isFreeSpot(x, z, radius = 0.45) {
+  if (!isFinite(x) || !isFinite(z)) return false;
+  if (Math.hypot(x, z) > WORLD.playRadius - 1) return false;
+  const cx = Math.floor(x / COLL_CELL), cz = Math.floor(z / COLL_CELL);
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) {
+    const arr = collGrid.get(collKey(cx + i, cz + j));
+    if (!arr) continue;
+    for (let k = 0; k < arr.length; k++) {
+      const c = arr[k]; if (c.active === false) continue;
+      const rr = c.r + radius, dx = x - c.x, dz = z - c.z;
+      if (dx * dx + dz * dz < rr * rr) return false;
+    }
+  }
+  const camp = (world && world.campColliders) || null;
+  if (camp) for (let k = 0; k < camp.length; k++) {
+    const c = camp[k], rr = c.r + radius, dx = x - c.x, dz = z - c.z;
+    if (dx * dx + dz * dz < rr * rr) return false;
+  }
+  for (let k = 0; k < nodes.length; k++) {
+    const n = nodes[k]; if (!n.alive || !(n.colR > 0)) continue;
+    const rr = n.colR + radius, dx = x - n.x, dz = z - n.z;
+    if (dx * dx + dz * dz < rr * rr) return false;
+  }
+  return true;
+}
+/** 스폰·이어하기·하선처럼 위치가 튀는 곳에서 장애물 안이면 밀어내고, 그래도 겹치면 주변 빈 자리를 찾는다 */
+function settleOutOfObstacles(pos, radius = 0.45) {
+  if (!pos) return false;
+  let moved = resolveObstacles(pos, radius);
+  if (isFreeSpot(pos.x, pos.z, radius)) return moved;
+  for (let r = 0.6; r <= 9; r += 0.6) {
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * TAU + r * 0.7;
+      const tx = pos.x + Math.cos(a) * r, tz = pos.z + Math.sin(a) * r;
+      if (isFreeSpot(tx, tz, radius)) { pos.x = tx; pos.z = tz; return true; }
+    }
+  }
+  return moved;
+}
+const walkCollR = 0.45;
+const wildCollR = (e) => clamp(e.radius * 0.55, 0.5, 2.2);
+const rideCollR = (e) => clamp(e.radius * 0.6, 0.7, 2.4);
 
 /* ── 레벨·성장 스탯 ──────────────────────────────────── */
 function xpNeed(lv) { return 30 + (lv - 1) * 20; }
@@ -502,9 +616,13 @@ function initNodes() {
     g.position.set(x, y - 0.08, z);
     g.rotation.y = rand(TAU);
     scene.add(g);
+    // 20261225b: 채집 노드 충돌 반경 — 나무는 줄기, 바위는 클러스터 실제 크기(스케일 반영, 최대 2.8m)
+    const colR = kind === 'rock'
+      ? Math.min(2.8, ((g.userData && g.userData.colliderR) || 1.2) * (g.scale.x || 1))
+      : 0.66;
     nodes.push({
       kind, def, group: g, x, z, pos: new THREE.Vector3(x, y, z), hp: def.hp, maxHp: def.hp,
-      radius: def.radius, hOff: def.hOff, alive: true, respawnT: 0, shakeT: 0,
+      radius: def.radius, hOff: def.hOff, alive: true, respawnT: 0, shakeT: 0, colR,
       starter: !!opts.starter, ox: opts.ox || 0, oz: opts.oz || 0,
     });
   };
@@ -1270,6 +1388,7 @@ function dismount(force = false) {
       if (heightAt(px, pz) < WORLD.waterY - 0.5) { px = e.pos.x - rx * (e.radius + 0.9); pz = e.pos.z - rz * (e.radius + 0.9); }
       if (heightAt(px, pz) < WORLD.waterY - 0.5) { const p = findLandNear(player.pos.x, player.pos.z, 50); px = p.x; pz = p.z; }
       player.pos.set(px, heightAt(px, pz), pz);
+      settleOutOfObstacles(player.pos, walkCollR); player.pos.y = heightAt(player.pos.x, player.pos.z); // 20261225b: 나무·바위 안에 내리지 않게
     }
   }
   player.yaw = e.yaw;
@@ -1358,6 +1477,8 @@ function updatePlayer(dt) {
     player.gait = damp(player.gait, 0, 10, dt);
     player.dustT = 0;
   }
+  // 20261225b: 나무·바위·야영지 소품 충돌 — 가장자리를 따라 미끄러지며 빠져나온다
+  resolveObstacles(player, walkCollR);
   const gh = heightAt(player.pos.x, player.pos.z);
   if (player.swim) player.pos.y = damp(player.pos.y, WORLD.waterY - 0.85, 8, dt);
   else player.pos.y = damp(player.pos.y, gh, 20, dt);
@@ -1399,6 +1520,7 @@ function updateRiding(dt, jx, jy, mag) {
     if (!input.up && !input.down && player.alt < 3.4) dAlt = 2.2 * dt; // 이륙 직후 최소 고도 확보
     player.alt = clamp(player.alt + dAlt, 0, 48);
     e.alt = player.alt;
+    if (player.alt < 2.2) resolveObstacles(e, rideCollR(e)); // 20261225b: 고도 2.2m 이상이면 지상 장애물을 넘어간다
     const ground = Math.max(heightAt(e.pos.x, e.pos.z), WORLD.waterY);
     e.pos.y = ground + player.alt;
     if (input.down && player.alt <= 0.06) { e.flying = false; player.flying = false; e.alt = 0; sfx.skill('fly'); toast('🪽 착륙!', 1.4); updateActionButtons(); }
@@ -1434,6 +1556,7 @@ function updateRiding(dt, jx, jy, mag) {
       speed = 0;
     }
     const dR = Math.hypot(e.pos.x, e.pos.z); const LIM = WORLD.playRadius; if (dR > LIM) { e.pos.x = e.pos.x / dR * LIM; e.pos.z = e.pos.z / dR * LIM; }
+    resolveObstacles(e, rideCollR(e)); // 20261225b: 탑승 공룡도 나무·바위를 통과하지 못한다
     if (isSwimmer(sp, e.pos.x, e.pos.z)) {
       // 반수생 공룡 탑승 중 물에 들어가면 수면에 떠서 헤엄
       e.swimming = true;
@@ -1482,7 +1605,7 @@ function updateWild(e, dt) {
   if (e.knock.lengthSq() > 0.04) {
     const nx = e.pos.x + e.knock.x * dt, nz = e.pos.z + e.knock.z * dt;
     const ok = e.water ? isDeepWater(nx, nz) : (heightAt(nx, nz) > WORLD.waterY - 0.7);
-    if (ok) { e.pos.x = nx; e.pos.z = nz; }
+    if (ok) { e.pos.x = nx; e.pos.z = nz; if (!e.water) resolveObstacles(e, wildCollR(e), { airAlt: e.flying ? e.alt : 0 }); }
     e.knock.multiplyScalar(Math.exp(-5.5 * dt));
   }
   // 기절 상태
@@ -1612,6 +1735,8 @@ function updateWild(e, dt) {
     } else if (heightAt(nx, nz) > WORLD.waterY - 0.72 || sp.amphibious) {
       e.pos.x = nx; e.pos.z = nz;
     } else if (e.state === 'wander') { e.state = 'idle'; e.stateT = rand(0.5, 1.5); }
+    // 20261225b: 야생 공룡도 지상에서는 장애물을 통과하지 못한다 (비행 중 고도 2.2m 이상이면 넘어감)
+    if (!e.water) resolveObstacles(e, wildCollR(e), { airAlt: (isFlyer && e.flying && !e.tamed) ? e.alt : 0 });
     if (e.state === 'wander' && Math.hypot(e.pos.x - e.home.x, e.pos.z - e.home.z) > e.homeR + 4) { e.state = 'idle'; e.stateT = 0.6; }
   }
 
@@ -1656,7 +1781,9 @@ function faint() {
   if (player.riding) dismount(true);
   player.hp = player.maxHp;
   const p = findLandNear(app.spawn.x, app.spawn.z + 6, 30);
-  player.pos.set(p.x, heightAt(p.x, p.z), p.z); player.yaw = Math.PI; app.camYaw = Math.PI; player.swim = false;
+  player.pos.set(p.x, heightAt(p.x, p.z), p.z);
+  settleOutOfObstacles(player.pos, walkCollR); player.pos.y = heightAt(player.pos.x, player.pos.z);
+  player.yaw = Math.PI; app.camYaw = Math.PI; player.swim = false;
   for (const e of party) {
     if (e === player.riding) continue;
     if (e.water) { e.pos.set(WORLD.ocean.x + rand(-30, 30), WORLD.waterY - e.submerge, WORLD.ocean.z + rand(-30, 30)); continue; }
@@ -1683,7 +1810,7 @@ function updateCompanion(e, dt) {
   if (e.knock.lengthSq() > 0.04) {
     const nx = e.pos.x + e.knock.x * dt, nz = e.pos.z + e.knock.z * dt;
     const ok = e.water ? isDeepWater(nx, nz) : (heightAt(nx, nz) > WORLD.waterY - 0.7);
-    if (ok) { e.pos.x = nx; e.pos.z = nz; }
+    if (ok) { e.pos.x = nx; e.pos.z = nz; if (!e.water) resolveObstacles(e, wildCollR(e)); }
     e.knock.multiplyScalar(Math.exp(-5.5 * dt));
   }
   let hostile = null, hd = 1e9;
@@ -1732,7 +1859,7 @@ function updateCompanion(e, dt) {
       if (dp > 80) {
         const a = rand(TAU);
         const q = findLandNear(player.pos.x + Math.cos(a) * (3 + e.radius), player.pos.z + Math.sin(a) * (3 + e.radius), 40);
-        if (heightAt(q.x, q.z) > WORLD.waterY + 0.3) { e.pos.x = q.x; e.pos.z = q.z; e.pos.y = heightAt(q.x, q.z); e.alt = 0; e.yaw = player.yaw; }
+        if (heightAt(q.x, q.z) > WORLD.waterY + 0.3) { e.pos.x = q.x; e.pos.z = q.z; settleOutOfObstacles(e.pos, wildCollR(e)); e.pos.y = heightAt(e.pos.x, e.pos.z); e.alt = 0; e.yaw = player.yaw; }
       } else if (d > 1.8) {
         speed = (dp > 18 ? eSpd(e, sp.run * 0.98) : dp > 7 ? eSpd(e, sp.run * 0.72) : eSpd(e, sp.walk * 1.55)) * MAP_SPEED;
         gaitT = dp > 18 ? 1 : dp > 7 ? 0.72 : 0.42;
@@ -1748,6 +1875,7 @@ function updateCompanion(e, dt) {
     if (e.water) { if (isDeepWater(nx, nz)) { e.pos.x = nx; e.pos.z = nz; } }
     else if (heightAt(nx, nz) > WORLD.waterY - 0.72 || e.sp.amphibious) { e.pos.x = nx; e.pos.z = nz; }
     else { e.state = 'idle'; }
+    if (!e.water) resolveObstacles(e, wildCollR(e)); // 20261225b: 동료 공룡도 장애물을 피해 따라온다
   }
   if (e.water) e.pos.y = damp(e.pos.y, WORLD.waterY - e.submerge + Math.sin(app.time * 1.8 + e.uid) * 0.05, 5, dt);
   else if (isSwimmer(e.sp, e.pos.x, e.pos.z)) { e.swimming = true; e.pos.y = damp(e.pos.y, swimY() + Math.sin(app.time * 1.9 + e.uid) * 0.07, 5, dt); }
@@ -2186,6 +2314,7 @@ function leaveBoat() {
   explorer.setRiding(false);
   player.boat = null; boat.riding = false; boat.speed = 0;
   player.pos.set(land.x, heightAt(land.x, land.z), land.z);
+  settleOutOfObstacles(player.pos, walkCollR); player.pos.y = heightAt(player.pos.x, player.pos.z); // 20261225b: 장애물 안에 상륙하지 않게
   player.yaw = boat.yaw; app.camYaw = player.yaw; player.swim = false;
   sfx.click();
   toast('🏖️ 무사히 상륙했다!', 1.6);
@@ -2630,6 +2759,7 @@ function summonCompanion(e) {
   } else {
     const q = findLandNear(player.pos.x + Math.cos(a) * (e.radius + 2.5), player.pos.z + Math.sin(a) * (e.radius + 2.5), 40);
     e.pos.set(q.x, heightAt(q.x, q.z), q.z);
+    settleOutOfObstacles(e.pos, wildCollR(e)); e.pos.y = heightAt(e.pos.x, e.pos.z);
   }
   e.alt = 0; e.flying = false; e.yaw = player.yaw;
   spawnRing(e.pos.x, e.pos.y + 0.6, e.pos.z, 0xffd27a, e.radius * 2 + 2, 0.4);
@@ -2870,6 +3000,8 @@ function loadWorld(saved = null) {
     const p = d.player || {};
     const px = isFinite(p.x) ? p.x : d.spawn.x, pz = isFinite(p.z) ? p.z : d.spawn.z + 6;
     player.pos.set(px, heightAt(px, pz), pz);
+    // 20261225b: 이어하기 위치가 나무·바위·텐트 안이면 안전한 옆자리로 살짝 보정
+    settleOutOfObstacles(player.pos, walkCollR); player.pos.y = heightAt(player.pos.x, player.pos.z);
     player.yaw = isFinite(p.yaw) ? p.yaw : Math.PI;
     player.hp = clamp(isFinite(p.hp) ? p.hp : player.maxHp, 1, player.maxHp);
     player.inv = { ...START_INV };
@@ -2909,7 +3041,8 @@ function loadWorld(saved = null) {
           e.pos.set(q.x, WORLD.waterY - e.submerge, q.z);
         } else {
           const q = heightAt(sx, sz) > WORLD.waterY - 0.4 ? { x: sx, z: sz } : findLandNear(sx, sz, 60);
-          e.pos.set(q.x, heightAt(q.x, q.z), q.z);
+          e.pos.set(q.x, 0, q.z);
+          settleOutOfObstacles(e.pos, wildCollR(e)); e.pos.y = heightAt(e.pos.x, e.pos.z);
         }
         syncEntity(e);
         party.push(e);
@@ -2979,6 +3112,7 @@ function newWorld() {
   app.shake = 0; app.camFollowPause = 0;
   const p = findLandNear(sp.x, sp.z + 6, 12);
   player.pos.set(p.x, heightAt(p.x, p.z), p.z);
+  settleOutOfObstacles(player.pos, walkCollR); player.pos.y = heightAt(player.pos.x, player.pos.z); // 20261225b: 시작 위치가 소품 안이면 비켜 세움
   player.yaw = Math.PI; app.camYaw = Math.PI; app.camPitch = 0.27;
   resetBoatToDock();
   explorer.group.position.copy(player.pos);
@@ -3068,6 +3202,7 @@ async function boot() {
   spawnWilds();
   initPickups();
   initNodes();
+  initCollision();
   initBoat();
 
   setLoad(74, '탐험가를 준비하는 중…');
@@ -3297,6 +3432,8 @@ const debug = {
   throwFood, pressAttack, pressBond, useSkill, mountEntity, dismount,
   feedEntity, openInteract, closeInteract, pickAt, boardBoat, leaveBoat, callBoat, get boat() { return boat; },
   nodes, hitNode, craftItem, openCraft, closeCraft, collectPickup, onTapTarget, attackTarget,
+  resolveObstacles, isFreeSpot, settleOutOfObstacles, get colliders() { return world ? world.colliders : []; }, get campColliders() { return world ? world.campColliders : []; },
+  get collStaticCount() { return collStaticCount; },
   equipItem, syncHeldItem, updateInvHUD, get heldItem() { return player.heldItem; },
   get craft() { return app.craft; },
   addCompanion(spId, x, z) {
@@ -3579,6 +3716,73 @@ window.__dino = {
         const axeNodeDmg = nodeDamage();
         player.heldItem = keepHeldAxe; syncHeldItem();
         chk('craft-axe', axeOk && app.craft.axe === 1 && axeNodeDmg > 16, `axe=${app.craft.axe} nodeDmg=${axeNodeDmg}`);
+      }
+
+      // 4b-2) 20261225b: 장애물(나무·바위) 충돌 차단 — 중심으로 계속 이동해도 반경 안으로 못 들어가고, 채집으로 부순 뒤에는 통과
+      {
+        const n = nodes.find((x) => x.alive && x.kind === 'tree' && x.starter && x.colR > 0)
+          || nodes.find((x) => x.alive && x.colR > 0);
+        let blockOk = false, breakOk = false, passOk = false, info = 'no-node';
+        if (n) {
+          const PR = walkCollR; // 플레이어 충돌 반경 0.45
+          const rr = n.colR + PR;
+          const D = rr + 2.4;
+          // 접근 각도 선택: 시작점이 육지이고 다른 장애물이 없으며, 장애물까지의 경로가 평탄한 방향
+          let ang = null;
+          for (let k = 0; k < 24 && ang === null; k++) {
+            const a = (k / 24) * TAU + 0.4;
+            const sx = n.x + Math.cos(a) * D, sz = n.z + Math.sin(a) * D;
+            if (heightAt(sx, sz) < WORLD.waterY + 0.6 || heightAt(sx, sz) > 40) continue;
+            if (!isFreeSpot(sx, sz, PR)) continue;
+            let clear = true;
+            for (let t = 0.8; t <= 1.9 && clear; t += 0.55) {
+              const tx = n.x + Math.cos(a) * (rr + t), tz = n.z + Math.sin(a) * (rr + t);
+              if (heightAt(tx, tz) < WORLD.waterY + 0.6 || heightAt(tx, tz) > 40) clear = false;
+              else if (Math.hypot(tx, tz) > WORLD.playRadius - 2) clear = false;
+            }
+            if (clear) ang = a;
+          }
+          if (ang !== null) {
+            const sx = n.x + Math.cos(ang) * D, sz = n.z + Math.sin(ang) * D;
+            const yaw = yawTo(sx, sz, n.x, n.z);
+            debug.teleport(sx, sz, yaw);
+            app.camYaw = yaw; app.camFollowPause = 0;
+            app.debugInput = { x: 0, y: 1 };
+            let minD = 1e9;
+            for (let i = 0; i < 100; i++) {
+              tick(1 / 60, true);
+              minD = Math.min(minD, Math.hypot(player.pos.x - n.x, player.pos.z - n.z));
+            }
+            app.debugInput = null;
+            const endD = Math.hypot(player.pos.x - n.x, player.pos.z - n.z);
+            const pressed = D - endD > 1.0; // 실제로 장애물 앞까지 다가가 막혔는지
+            blockOk = pressed && endD >= rr - 0.06 && minD >= rr - 0.06;
+            // 채집으로 부수기 → 충돌 해제 확인
+            let hits = 0;
+            while (n.alive && hits < 40) { hitNode(n); hits++; }
+            const freed = !n.alive && isFreeSpot(n.x, n.z, PR);
+            breakOk = freed && hits < 40;
+            // 부순 자리를 곧장 가로질러 반대편으로 통과
+            debug.teleport(sx, sz, yaw);
+            app.camYaw = yaw; app.camFollowPause = 0;
+            app.debugInput = { x: 0, y: 1 };
+            let crossed = false;
+            for (let i = 0; i < 120; i++) {
+              tick(1 / 60, true);
+              const along = (player.pos.x - n.x) * Math.cos(ang) + (player.pos.z - n.z) * Math.sin(ang);
+              if (along < -(rr * 0.5 + 0.4)) { crossed = true; break; } // 시작점(+ang)에서 중심을 지나 반대편(−)까지
+            }
+            app.debugInput = null;
+            const throughD = Math.hypot(player.pos.x - n.x, player.pos.z - n.z);
+            passOk = freed && crossed;
+            // 노드를 재생 상태로 되돌리고 충돌이 다시 켜지는지 확인
+            n.alive = true; n.hp = n.maxHp; n.respawnT = 0; n.shakeT = 0; n.group.visible = true; n.group.rotation.z = 0;
+            const reBlocked = !isFreeSpot(n.x, n.z, PR);
+            blockOk = blockOk && breakOk && reBlocked;
+            info = `node=${n.kind} colR=${n.colR.toFixed(2)} rr=${rr.toFixed(2)} endD=${endD.toFixed(2)} minD=${minD.toFixed(2)} pressed=${pressed} hits=${hits} freed=${freed} crossed=${crossed} throughD=${throughD.toFixed(2)} reBlocked=${reBlocked} colliders=${world.colliders.length} static=${collStaticCount}`;
+          } else info = 'no-clear-approach';
+        }
+        chk('obstacle-collision-block', blockOk && passOk, info);
       }
 
       // 4d) 20261225a: 아이템 50종 카탈로그 · 도구별 채집 위력 · 방어구/배낭 장비 · 아이템별 사용
@@ -3960,6 +4164,8 @@ window.__dino = {
         comp.maxHp = eMaxHp(comp); comp.hp = Math.round(comp.maxHp * 0.8);
         const keepHp = comp.hp;
         debug.teleport(sp0.x - 12, sp0.z + 14, 1.25);
+        // 20261225b: 저장 위치가 나무·바위·텐트 안이면 이어하기 때 보정되므로, 저장 전 빈 자리로 살짝 비켜 세운다
+        settleOutOfObstacles(player.pos, walkCollR); player.pos.y = heightAt(player.pos.x, player.pos.z);
         player.hp = 77;
         const savedPos = { x: player.pos.x, z: player.pos.z };
         const didSave = saveWorld('selftest');

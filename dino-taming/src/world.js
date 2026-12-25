@@ -1,8 +1,8 @@
 // DINO TAMER — 선사시대 오픈 월드 (초원·정글·화산·사막·설원·해변/바다 바이옴)
 // 20261216b: 월드 반경 140m → 800m (1,600m × 1,600m, 면적 약 32배) 대확장
-import THREE from './three.js?v=20261225a';
-import { clamp, lerp, smoothstep, mulberry32, rgb, mixRgb, TAU } from './util.js?v=20261225a';
-import { groundTexture, skyTexture, cloudTexture, glowTexture } from './textures.js?v=20261225a';
+import THREE from './three.js?v=20261225b';
+import { clamp, lerp, smoothstep, mulberry32, rgb, mixRgb, TAU } from './util.js?v=20261225b';
+import { groundTexture, skyTexture, cloudTexture, glowTexture } from './textures.js?v=20261225b';
 
 export const WORLD = {
   radius: 800,          // 대륙 반경 — 지름 1,600m (기존 280m의 약 5.7배)
@@ -379,9 +379,11 @@ export function makeRock(rng, kind, matName) {
   const g = new THREE.Group();
   const mat = ROCK_MATS[matName] || ROCK_MATS.gray;
   const r = rng();
+  let colliderR = 0; // 20261225b: 바위 클러스터의 수평 충돌 반경 (스케일 적용 전 값)
   // 20261225a: 네모난 블록 바위 — 둥근 다면체 대신 BoxGeometry 조각들을 겹쳐 쌓은 클러스터
   if (kind === 'boulder') {
     const s = 0.7 + rng() * 1.9;
+    colliderR = s * 1.15;
     const m = new THREE.Mesh(new THREE.BoxGeometry(s * 1.7 * (0.85 + r * 0.3), s * 1.15, s * 1.5 * (0.8 + rng() * 0.3)), mat);
     m.position.y = s * 0.55; m.rotation.y = (rng() - 0.5) * 0.5;
     g.add(m);
@@ -395,6 +397,7 @@ export function makeRock(rng, kind, matName) {
     }
   } else if (kind === 'spire') {
     const s = 0.8 + rng() * 1.3;
+    colliderR = s * 0.72;
     const h = s * (1.1 + rng() * 0.7);
     let yy = 0;
     for (let i = 0; i < 3; i++) {
@@ -406,6 +409,7 @@ export function makeRock(rng, kind, matName) {
     }
   } else if (kind === 'slab') {
     const s = 0.9 + rng() * 1.5;
+    colliderR = s * 1.45;
     const base = new THREE.Mesh(new THREE.BoxGeometry(s * 3.0, s * 0.5, s * 2.2), mat);
     base.position.y = s * 0.25; base.rotation.y = (rng() - 0.5) * 0.4;
     g.add(base);
@@ -413,6 +417,7 @@ export function makeRock(rng, kind, matName) {
     top.position.set(s * 0.3, s * 0.62, -s * 0.2); top.rotation.y = rng() * 0.8;
     g.add(top);
   } else {
+    colliderR = 0.65;
     for (let i = 0; i < 3; i++) {
       const s = 0.22 + rng() * 0.4;
       const m = new THREE.Mesh(new THREE.BoxGeometry(s * 1.5, s * 1.1, s * 1.3), mat);
@@ -421,6 +426,7 @@ export function makeRock(rng, kind, matName) {
       g.add(m);
     }
   }
+  g.userData.colliderR = colliderR;
   return g;
 }
 
@@ -789,6 +795,14 @@ export function buildWorld(scene) {
   const camp = new THREE.Group();
   root.add(camp);
   const campItems = [];
+  // 20261225b: 단단한 장애물 충돌 목록 — 정적 소품(scatter·바위)은 colliders, 야영지 소품은 campColliders(이동 시 함께 갱신)
+  const colliders = [];
+  const campColliders = [];
+  const addCampCollider = (lx, lz, r, kind) => {
+    const c = { x: lx, z: lz, r, kind: kind || 'camp', active: true, camp: true, lx, lz };
+    campColliders.push(c); colliders.push(c);
+    return c;
+  };
   const place = (obj, x, z, ry = 0, yOff = 0) => {
     campItems.push({ obj, lx: x, lz: z, ry, yOff });
     obj.position.set(x, heightAt(x, z) + yOff, z);
@@ -866,6 +880,12 @@ export function buildWorld(scene) {
     flag.position.set(0.78, 3.6, 0); fg.add(flag);
     place(fg, -6.6, 1.2, 0.3);
   }
+  // 20261225b: 야영지 큰 소품만 충돌 — 텐트 2개·상자 더미·통·깃대 (모닥불은 밟고 지나갈 수 있게 제외)
+  addCampCollider(4.6, -3.2, 1.6, 'tent');
+  addCampCollider(-5.2, -2.4, 1.45, 'tent');
+  addCampCollider(-2.35, 2.2, 0.95, 'crate');
+  addCampCollider(-1.5, 3.1, 0.6, 'barrel');
+  addCampCollider(-6.6, 1.2, 0.25, 'flag');
 
   /* ── 식생·바위 배치 (확장 대륙용 · 공간 해시 배치 + 거리 컬링 + 정적 행렬 고정) ── */
   const props = [];
@@ -873,7 +893,9 @@ export function buildWorld(scene) {
   function hidePropsNear(cx, cz, r = 13) {
     let n = 0;
     for (const p of props) {
-      if (Math.hypot(p.x - cx, p.z - cz) < r) { if (!p.hidden) { p.hidden = true; n++; } }
+      if (Math.hypot(p.x - cx, p.z - cz) < r) {
+        if (!p.hidden) { p.hidden = true; if (p.collider) p.collider.active = false; n++; }
+      }
     }
     return n;
   }
@@ -884,6 +906,7 @@ export function buildWorld(scene) {
       it.obj.position.set(wx, heightAt(wx, wz) + it.yOff, wz);
       it.obj.rotation.y = it.ry;
     }
+    for (const c of campColliders) { c.x = cx + c.lx; c.z = cz + c.lz; }
   }
   const PROP_CULL2 = 300 * 300; // 300m 밖 정적 소품은 숨겨 드로우콜 절약 (프러스텀 컬링과 이중)
   const freezeStatics = (obj) => { obj.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false; }); };
@@ -907,7 +930,7 @@ export function buildWorld(scene) {
     }
     return true;
   }
-  function scatter(count, r, zoneFn, buildFn, minGap, acceptFn) {
+  function scatter(count, r, zoneFn, buildFn, minGap, acceptFn, colR = 0) {
     let placed = 0, tries = 0;
     while (placed < count && tries < count * 36) {
       tries++;
@@ -925,11 +948,18 @@ export function buildWorld(scene) {
       freezeStatics(obj);
       root.add(obj);
       obstacles.push({ x, z, r: minGap });
+      // 20261225b: 충돌 반경이 있는 소품만 colliders에 등록 (나무는 줄기 반경, 바위는 클러스터 반경)
+      let collider = null;
+      const cr = typeof colR === 'function' ? colR(obj) : colR;
+      if (cr > 0) {
+        collider = { x, z, r: Math.min(cr, 12), kind: 'prop', active: true };
+        colliders.push(collider);
+      }
       const kx = Math.floor(x / GRID), kz = Math.floor(z / GRID);
       const gk = gKey(kx, kz);
       if (!grid.has(gk)) grid.set(gk, []);
       grid.get(gk).push({ x, z, r: minGap });
-      props.push({ obj, x, z });
+      props.push({ obj, x, z, collider });
       placed++;
     }
   }
@@ -950,25 +980,25 @@ export function buildWorld(scene) {
   };
 
   // 야자수 — 정글 + 해변 + 초원
-  scatter(52, 230, () => J, () => makePalm(rng, 0.95 + rng() * 0.35), 2.2);
-  scatter(56, 430, () => O, () => makePalm(rng, 0.85 + rng() * 0.35), 2.3);
-  scatter(16, 430, () => C, () => makePalm(rng, 0.9 + rng() * 0.3), 2.4, inPlains);
+  scatter(52, 230, () => J, () => makePalm(rng, 0.95 + rng() * 0.35), 2.2, null, 0.5);
+  scatter(56, 430, () => O, () => makePalm(rng, 0.85 + rng() * 0.35), 2.3, null, 0.5);
+  scatter(16, 430, () => C, () => makePalm(rng, 0.9 + rng() * 0.3), 2.4, inPlains, 0.5);
   // 강변 식생 — 강을 따라 완충지대 숲
-  scatter(20, 34, riverPoint, () => makePalm(rng, 0.85 + rng() * 0.3), 2.2, alongRiver);
+  scatter(20, 34, riverPoint, () => makePalm(rng, 0.85 + rng() * 0.3), 2.2, alongRiver, 0.5);
   // 소나무 — 초원 + 설원(눈 덮인 소나무) + 정글
-  scatter(48, 430, () => C, () => makePine(rng, 0.85 + rng() * 0.55), 2.2, inPlains);
-  scatter(56, 255, () => S, () => makePine(rng, 0.9 + rng() * 0.6, true), 2.3, inZone(S));
-  scatter(16, 230, () => J, () => makePine(rng, 0.9 + rng() * 0.4), 2.3);
+  scatter(48, 430, () => C, () => makePine(rng, 0.85 + rng() * 0.55), 2.2, inPlains, 0.55);
+  scatter(56, 255, () => S, () => makePine(rng, 0.9 + rng() * 0.6, true), 2.3, inZone(S), 0.58);
+  scatter(16, 230, () => J, () => makePine(rng, 0.9 + rng() * 0.4), 2.3, null, 0.55);
   // 활엽수 — 정글 + 초원 + 사막 오아시스(가을빛) + 강변
-  scatter(44, 230, () => J, () => makeBroadleaf(rng, 0.9 + rng() * 0.55), 2.3);
-  scatter(38, 480, () => C, () => makeBroadleaf(rng, 0.85 + rng() * 0.5), 2.3, inPlains);
-  scatter(28, 36, riverPoint, () => makeBroadleaf(rng, 0.85 + rng() * 0.5), 2.2, alongRiver);
-  scatter(8, 95, () => ({ x: D.x + 65, z: D.z + 75 }), () => makeBroadleaf(rng, 0.8 + rng() * 0.4, true), 2.4);
+  scatter(44, 230, () => J, () => makeBroadleaf(rng, 0.9 + rng() * 0.55), 2.3, null, 0.65);
+  scatter(38, 480, () => C, () => makeBroadleaf(rng, 0.85 + rng() * 0.5), 2.3, inPlains, 0.62);
+  scatter(28, 36, riverPoint, () => makeBroadleaf(rng, 0.85 + rng() * 0.5), 2.2, alongRiver, 0.6);
+  scatter(8, 95, () => ({ x: D.x + 65, z: D.z + 75 }), () => makeBroadleaf(rng, 0.8 + rng() * 0.4, true), 2.4, null, 0.6);
   // 고사목 — 화산 + 사막
-  scatter(20, 180, () => V, () => makeDeadTree(rng, 0.9 + rng() * 0.5), 2.0, inZone(V, 0.86));
-  scatter(16, 175, () => D, () => makeDeadTree(rng, 0.8 + rng() * 0.4), 2.0, inZone(D, 0.86));
+  scatter(20, 180, () => V, () => makeDeadTree(rng, 0.9 + rng() * 0.5), 2.0, inZone(V, 0.86), 0.5);
+  scatter(16, 175, () => D, () => makeDeadTree(rng, 0.8 + rng() * 0.4), 2.0, inZone(D, 0.86), 0.45);
   // 선인장 + 마른 덤불 — 사막
-  scatter(44, 180, () => D, () => makeCactus(rng, 0.85 + rng() * 0.55), 1.6, inZone(D, 0.88));
+  scatter(44, 180, () => D, () => makeCactus(rng, 0.85 + rng() * 0.55), 1.6, inZone(D, 0.88), 0.55);
   scatter(20, 170, () => D, () => makeDryBush(rng, 0.9 + rng() * 0.5), 1.0, inZone(D, 0.86));
 
   // 바위
@@ -980,13 +1010,14 @@ export function buildWorld(scene) {
     return rng() < 0.3 ? 'warm' : rng() < 0.12 ? 'red' : 'gray';
   };
   const rockKind = () => ['boulder', 'boulder', 'slab', 'spire', 'small'][Math.floor(rng() * 5)];
-  scatter(26, 180, () => V, () => makeRock(rng, rng() < 0.5 ? 'spire' : rockKind(), rockMatByZone('volcano')), 2.6, inZone(V, 0.86));
-  scatter(30, 230, () => J, () => makeRock(rng, rockKind(), rockMatByZone('jungle')), 2.2);
-  scatter(46, 500, () => C, () => makeRock(rng, rockKind(), rockMatByZone('plains')), 2.0, inPlains);
-  scatter(34, 180, () => D, () => makeRock(rng, rng() < 0.4 ? 'spire' : rockKind(), rockMatByZone('desert')), 2.2, inZone(D, 0.88));
-  scatter(36, 245, () => S, () => makeRock(rng, rockKind(), rockMatByZone('snow')), 2.3, inZone(S));
-  scatter(34, 430, () => O, () => makeRock(rng, rng() < 0.5 ? 'slab' : rockKind(), rng() < 0.5 ? 'warm' : 'gray'), 2.3);
-  scatter(30, 500, () => C, () => makeRock(rng, 'small', rockMatByZone('plains')), 1.2, inPlains);
+  const rockCol = (o) => (o.userData && o.userData.colliderR) || 0;
+  scatter(26, 180, () => V, () => makeRock(rng, rng() < 0.5 ? 'spire' : rockKind(), rockMatByZone('volcano')), 2.6, inZone(V, 0.86), rockCol);
+  scatter(30, 230, () => J, () => makeRock(rng, rockKind(), rockMatByZone('jungle')), 2.2, null, rockCol);
+  scatter(46, 500, () => C, () => makeRock(rng, rockKind(), rockMatByZone('plains')), 2.0, inPlains, rockCol);
+  scatter(34, 180, () => D, () => makeRock(rng, rng() < 0.4 ? 'spire' : rockKind(), rockMatByZone('desert')), 2.2, inZone(D, 0.88), rockCol);
+  scatter(36, 245, () => S, () => makeRock(rng, rockKind(), rockMatByZone('snow')), 2.3, inZone(S), rockCol);
+  scatter(34, 430, () => O, () => makeRock(rng, rng() < 0.5 ? 'slab' : rockKind(), rng() < 0.5 ? 'warm' : 'gray'), 2.3, null, rockCol);
+  scatter(30, 500, () => C, () => makeRock(rng, 'small', rockMatByZone('plains')), 1.2, inPlains, rockCol);
   // 외곽 거대 바위 (외곽 산맥 기슭)
   for (let i = 0; i < 28; i++) {
     const a = (i / 28) * TAU + 0.2;
@@ -998,16 +1029,20 @@ export function buildWorld(scene) {
     rk.rotation.y = rng() * TAU;
     freezeStatics(rk);
     root.add(rk);
-    props.push({ obj: rk, x, z });
+    // 20261225b: 외곽 거대 바위도 충돌 반경 등록 (스케일 반영, 최대 12m)
+    const ocr = Math.min(12, ((rk.userData && rk.userData.colliderR) || 1.5) * rk.scale.x);
+    const oc = { x, z, r: ocr, kind: 'prop', active: true };
+    colliders.push(oc);
+    props.push({ obj: rk, x, z, collider: oc });
   }
 
   // 양치식물 & 덤불
-  scatter(64, 230, () => J, () => makeFern(rng, 0.9 + rng() * 0.6), 1.2);
-  scatter(34, 430, () => C, () => makeFern(rng, 0.8 + rng() * 0.5), 1.2, inPlains);
-  scatter(24, 34, riverPoint, () => makeFern(rng, 0.9 + rng() * 0.5), 1.2, alongRiver);
+  scatter(64, 230, () => J, () => makeFern(rng, 0.9 + rng() * 0.6), 1.2, null, 0.35);
+  scatter(34, 430, () => C, () => makeFern(rng, 0.8 + rng() * 0.5), 1.2, inPlains, 0.35);
+  scatter(24, 34, riverPoint, () => makeFern(rng, 0.9 + rng() * 0.5), 1.2, alongRiver, 0.35);
   scatter(36, 440, () => C, () => makeBush(rng, 0.85 + rng() * 0.5), 1.4, inPlains);
   scatter(26, 230, () => J, () => makeBush(rng, 0.9 + rng() * 0.5), 1.4);
-  scatter(26, 245, () => S, () => makeRock(rng, 'small', 'snow'), 1.2, inZone(S));
+  scatter(26, 245, () => S, () => makeRock(rng, 'small', 'snow'), 1.2, inZone(S), rockCol);
   // 조개 껍질 (해변)
   scatter(34, 430, () => O, () => makeShell(), 1.2);
 
@@ -1092,5 +1127,5 @@ export function buildWorld(scene) {
     }
   }
 
-  return { root, update, obstacles, hemi, sun, fill, water, camp, moveCamp, hidePropsNear };
+  return { root, update, obstacles, colliders, campColliders, hemi, sun, fill, water, camp, moveCamp, hidePropsNear };
 }
