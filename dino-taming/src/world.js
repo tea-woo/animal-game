@@ -1,8 +1,8 @@
 // DINO TAMER — 선사시대 오픈 월드 (초원·정글·화산·사막·설원·해변/바다 바이옴)
 // 20261216b: 월드 반경 140m → 800m (1,600m × 1,600m, 면적 약 32배) 대확장
-import THREE from './three.js?v=20261218c';
-import { clamp, lerp, smoothstep, mulberry32, rgb, mixRgb, TAU } from './util.js?v=20261218c';
-import { groundTexture, skyTexture, cloudTexture, glowTexture } from './textures.js?v=20261218c';
+import THREE from './three.js?v=20261225a';
+import { clamp, lerp, smoothstep, mulberry32, rgb, mixRgb, TAU } from './util.js?v=20261225a';
+import { groundTexture, skyTexture, cloudTexture, glowTexture } from './textures.js?v=20261225a';
 
 export const WORLD = {
   radius: 800,          // 대륙 반경 — 지름 1,600m (기존 280m의 약 5.7배)
@@ -96,6 +96,8 @@ export function heightAt(x, z) {
 
   // 세계 외곽 산맥
   h += 58 * smoothstep(WORLD.boundary, WORLD.mountainTop, d);
+  // 20261225a: 네모네모 복셀 지형 — 육지는 일정 높이 계단(1.6m)으로 스냅. 지형 메시와 충돌·발 위치가 모두 이 heightAt를 쓰므로 정확히 일치한다
+  if (h > WORLD.waterY + 0.6) h = Math.round(h / 1.6) * 1.6;
   return h;
 }
 
@@ -161,7 +163,7 @@ export function makePalm(rng, scale = 1) {
   for (let i = 0; i < segs; i++) {
     const t = i / segs;
     const r0 = lerp(0.34, 0.17, t) * scale, r1 = lerp(0.34, 0.17, t + 1 / segs) * scale;
-    const seg = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, segH * 1.08, 7, 1), mat);
+    const seg = new THREE.Mesh(new THREE.BoxGeometry(r1 * 2, segH * 1.08, r1 * 2), mat);
     ang = bend * t;
     x += Math.sin(ang) * segH;
     seg.position.set(x, y + segH / 2, 0);
@@ -169,21 +171,28 @@ export function makePalm(rng, scale = 1) {
     g.add(seg);
     y += Math.cos(ang) * segH;
   }
-  const frondMat = leafMat();
+  const frondMat = new THREE.MeshStandardMaterial({ color: 0x4f9a3e, roughness: 0.86, flatShading: true });
+  const frondMat2 = new THREE.MeshStandardMaterial({ color: 0x6fb24a, roughness: 0.86, flatShading: true });
   const n = 8;
   for (let i = 0; i < n; i++) {
     const len = (2.5 + rng() * 0.9) * scale;
-    const f = new THREE.Mesh(frondGeometry(len, 0.62 * scale, 0.95, 7, rgb(44, 98, 40), rgb(112, 170, 66)), frondMat);
-    f.position.set(x, y - 0.08, 0);
-    f.rotation.y = (i / n) * TAU + rng() * 0.3;
-    f.rotation.x = -0.25 - rng() * 0.3;
-    g.add(f);
+    const fr = new THREE.Group();
+    fr.position.set(x, y - 0.08, 0);
+    fr.rotation.y = (i / n) * TAU + rng() * 0.3;
+    fr.rotation.x = -0.32 - rng() * 0.25;
+    for (let k = 0; k < 3; k++) {
+      const blade = new THREE.Mesh(new THREE.BoxGeometry((0.62 - k * 0.12) * scale, 0.07 * scale, len * 0.42), k % 2 ? frondMat2 : frondMat);
+      blade.position.set(0, -k * 0.16 * scale - 0.05, len * (0.2 + k * 0.3));
+      blade.rotation.x = k * 0.28;
+      fr.add(blade);
+    }
+    g.add(fr);
   }
   if (rng() < 0.6) {
-    const cm = new THREE.MeshStandardMaterial({ color: 0x5a4028, roughness: 0.9 });
+    const cm = new THREE.MeshStandardMaterial({ color: 0x5a4028, roughness: 0.9, flatShading: true });
     for (let i = 0; i < 3; i++) {
-      const c = new THREE.Mesh(new THREE.SphereGeometry(0.16 * scale, 7, 6), cm);
-      c.position.set(x + Math.cos(i * 2.1) * 0.22, y - 0.32, Math.sin(i * 2.1) * 0.22);
+      const c = new THREE.Mesh(new THREE.BoxGeometry(0.3 * scale, 0.3 * scale, 0.3 * scale), cm);
+      c.position.set(x + Math.cos(i * 2.1) * 0.22 * scale, y - 0.32 * scale, Math.sin(i * 2.1) * 0.22 * scale);
       g.add(c);
     }
   }
@@ -196,7 +205,7 @@ const SNOW_CAP = new THREE.MeshStandardMaterial({ color: 0xf2f7fb, roughness: 0.
 export function makePine(rng, scale = 1, snowy = false) {
   const g = new THREE.Group();
   const H = (4.6 + rng() * 2.4) * scale;
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16 * scale, 0.34 * scale, H * 0.62, 7), barkMats[Math.floor(rng() * barkMats.length)]);
+  const trunk = new THREE.Mesh(new THREE.BoxGeometry(0.46 * scale, H * 0.62, 0.46 * scale), barkMats[Math.floor(rng() * barkMats.length)]);
   trunk.position.y = H * 0.31;
   g.add(trunk);
   const mat = new THREE.MeshStandardMaterial({ color: PINE_GREENS[Math.floor(rng() * PINE_GREENS.length)], roughness: 0.9, flatShading: true });
@@ -206,13 +215,17 @@ export function makePine(rng, scale = 1, snowy = false) {
     const r = lerp(1.85, 0.5, t) * scale * (0.9 + rng() * 0.2);
     const h = lerp(1.75, 1.05, t) * scale;
     const cy = H * 0.42 + t * H * 0.52;
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(r, h, 8, 1), mat);
+    const cone = new THREE.Mesh(new THREE.BoxGeometry(r * 1.75, h * 0.62, r * 1.75), mat);
     cone.position.y = cy;
     cone.rotation.y = rng() * TAU;
     g.add(cone);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(r * 1.1, h * 0.5, r * 1.1), mat);
+    top.position.y = cy + h * 0.42;
+    top.rotation.y = cone.rotation.y;
+    g.add(top);
     if (snowy) {
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(r * 0.82, h * 0.5, 8, 1), SNOW_CAP);
-      cap.position.y = cy + h * 0.26;
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(r * 0.95, h * 0.26, r * 0.95), SNOW_CAP);
+      cap.position.y = cy + h * 0.52;
       cap.rotation.y = cone.rotation.y;
       g.add(cap);
     }
@@ -224,11 +237,11 @@ export function makeBroadleaf(rng, scale = 1, autumn = false) {
   const g = new THREE.Group();
   const H = (3.4 + rng() * 1.8) * scale;
   const mat = barkMats[Math.floor(rng() * barkMats.length)];
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.24 * scale, 0.42 * scale, H, 8), mat);
+  const trunk = new THREE.Mesh(new THREE.BoxGeometry(0.62 * scale, H, 0.62 * scale), mat);
   trunk.position.y = H / 2;
   g.add(trunk);
   for (let i = 0; i < 2; i++) {
-    const br = new THREE.Mesh(new THREE.CylinderGeometry(0.08 * scale, 0.14 * scale, 1.6 * scale, 6), mat);
+    const br = new THREE.Mesh(new THREE.BoxGeometry(0.22 * scale, 1.6 * scale, 0.22 * scale), mat);
     br.position.set((rng() - 0.5) * 0.6, H * 0.82, (rng() - 0.5) * 0.6);
     br.rotation.z = (rng() - 0.5) * 1.3;
     br.rotation.x = (rng() - 0.5) * 1.0;
@@ -242,11 +255,10 @@ export function makeBroadleaf(rng, scale = 1, autumn = false) {
   for (let i = 0; i < blobs; i++) {
     const r = (1.25 + rng() * 0.75) * scale;
     const m = new THREE.MeshStandardMaterial({ color: pal[Math.floor(rng() * pal.length)], roughness: 0.9, flatShading: true });
-    const blob = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), m);
+    const blob = new THREE.Mesh(new THREE.BoxGeometry(r * 1.55, r * 1.25, r * 1.55), m);
     const a = (i / blobs) * TAU + rng();
     blob.position.set(Math.cos(a) * (0.75 + rng() * 0.7) * scale, H + (rng() * 1.2 - 0.15) * scale, Math.sin(a) * (0.75 + rng() * 0.7) * scale);
-    blob.rotation.set(rng() * 3, rng() * 3, rng() * 3);
-    blob.scale.set(1, 0.82, 1);
+    blob.rotation.set((rng() - 0.5) * 0.25, rng() * Math.PI, (rng() - 0.5) * 0.25);
     g.add(blob);
   }
   return g;
@@ -256,11 +268,11 @@ export function makeDeadTree(rng, scale = 1) {
   const g = new THREE.Group();
   const mat = new THREE.MeshStandardMaterial({ color: 0x3a322e, roughness: 1 });
   const H = (3.0 + rng() * 1.5) * scale;
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14 * scale, 0.36 * scale, H, 6), mat);
+  const trunk = new THREE.Mesh(new THREE.BoxGeometry(0.4 * scale, H, 0.4 * scale), mat);
   trunk.position.y = H / 2; trunk.rotation.z = (rng() - 0.5) * 0.2;
   g.add(trunk);
   for (let i = 0; i < 3; i++) {
-    const br = new THREE.Mesh(new THREE.CylinderGeometry(0.04 * scale, 0.13 * scale, (1.3 + rng() * 1.1) * scale, 5), mat);
+    const br = new THREE.Mesh(new THREE.BoxGeometry(0.18 * scale, (1.3 + rng() * 1.1) * scale, 0.18 * scale), mat);
     const a = rng() * TAU;
     br.position.set(Math.cos(a) * 0.55 * scale, H * (0.55 + rng() * 0.35), Math.sin(a) * 0.55 * scale);
     br.rotation.z = Math.cos(a) * 1.05;
@@ -272,25 +284,24 @@ export function makeDeadTree(rng, scale = 1) {
 
 export function makeCactus(rng, scale = 1) {
   const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color: rng() < 0.5 ? 0x4f8a52 : 0x5b9460, roughness: 0.85 });
+  const mat = new THREE.MeshStandardMaterial({ color: rng() < 0.5 ? 0x4f8a52 : 0x5b9460, roughness: 0.85, flatShading: true });
   const H = (1.5 + rng() * 1.6) * scale;
-  const trunk = new THREE.Mesh(new THREE.CapsuleGeometry(0.24 * scale, H, 4, 8), mat);
+  const trunk = new THREE.Mesh(new THREE.BoxGeometry(0.48 * scale, H + 0.44 * scale, 0.48 * scale), mat);
   trunk.position.y = H / 2 + 0.22 * scale;
   g.add(trunk);
   for (let i = 0; i < 2; i++) {
     if (rng() < 0.3) continue;
     const s = i ? 1 : -1;
-    const ax = new THREE.Mesh(new THREE.CapsuleGeometry(0.15 * scale, 0.5 * scale, 3, 7), mat);
-    ax.rotation.z = s * Math.PI / 2;
-    ax.position.set(s * 0.45 * scale, H * 0.55 + rng() * 0.3, 0);
+    const ax = new THREE.Mesh(new THREE.BoxGeometry(0.5 * scale, 0.3 * scale, 0.3 * scale), mat);
+    ax.position.set(s * 0.42 * scale, H * 0.55 + rng() * 0.3, 0);
     g.add(ax);
     const upH = (0.5 + rng() * 0.35) * scale;
-    const up = new THREE.Mesh(new THREE.CapsuleGeometry(0.15 * scale, upH, 3, 7), mat);
-    up.position.set(s * 0.74 * scale, H * 0.55 + 0.42 * scale + upH * 0.4, 0);
+    const up = new THREE.Mesh(new THREE.BoxGeometry(0.3 * scale, upH, 0.3 * scale), mat);
+    up.position.set(s * 0.66 * scale, H * 0.55 + 0.42 * scale + upH * 0.4, 0);
     g.add(up);
   }
-  const fm = new THREE.MeshStandardMaterial({ color: rng() < 0.5 ? 0xf27aa0 : 0xf5d04a, roughness: 0.6 });
-  const fl = new THREE.Mesh(new THREE.SphereGeometry(0.1 * scale, 6, 5), fm);
+  const fm = new THREE.MeshStandardMaterial({ color: rng() < 0.5 ? 0xf27aa0 : 0xf5d04a, roughness: 0.6, flatShading: true });
+  const fl = new THREE.Mesh(new THREE.BoxGeometry(0.2 * scale, 0.2 * scale, 0.2 * scale), fm);
   fl.position.set(0, H + 0.35 * scale, 0);
   g.add(fl);
   return g;
@@ -298,9 +309,9 @@ export function makeCactus(rng, scale = 1) {
 
 export function makeDryBush(rng, scale = 1) {
   const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color: 0xa08a58, roughness: 1 });
+  const mat = new THREE.MeshStandardMaterial({ color: 0xa08a58, roughness: 1, flatShading: true });
   for (let i = 0; i < 7; i++) {
-    const st = new THREE.Mesh(new THREE.ConeGeometry(0.03 * scale, (0.5 + rng() * 0.5) * scale, 4), mat);
+    const st = new THREE.Mesh(new THREE.BoxGeometry(0.07 * scale, (0.5 + rng() * 0.5) * scale, 0.07 * scale), mat);
     const a = (i / 7) * TAU + rng();
     st.position.set(Math.cos(a) * 0.14 * scale, 0.25 * scale, Math.sin(a) * 0.14 * scale);
     st.rotation.z = -Math.cos(a) * 0.6; st.rotation.x = Math.sin(a) * 0.6;
@@ -365,50 +376,48 @@ const ROCK_MATS = {
 };
 
 export function makeRock(rng, kind, matName) {
-  initRockGeos();
   const g = new THREE.Group();
   const mat = ROCK_MATS[matName] || ROCK_MATS.gray;
   const r = rng();
+  // 20261225a: 네모난 블록 바위 — 둥근 다면체 대신 BoxGeometry 조각들을 겹쳐 쌓은 클러스터
   if (kind === 'boulder') {
-    const geo = rockGeos.boulders[Math.floor(rng() * rockGeos.boulders.length)];
-    const m = new THREE.Mesh(geo, mat);
     const s = 0.7 + rng() * 1.9;
-    m.scale.set(s * (0.85 + r * 0.3), s, s * (0.8 + rng() * 0.3));
-    m.rotation.y = rng() * TAU;
-    m.position.y = s * 0.42;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(s * 1.7 * (0.85 + r * 0.3), s * 1.15, s * 1.5 * (0.8 + rng() * 0.3)), mat);
+    m.position.y = s * 0.55; m.rotation.y = (rng() - 0.5) * 0.5;
     g.add(m);
-    if (rng() < 0.55) {
-      const m2 = new THREE.Mesh(rockGeos.smalls[Math.floor(rng() * 3)], mat);
-      const s2 = s * 0.38;
-      m2.scale.setScalar(s2);
-      m2.position.set(s * 0.95, s2 * 0.45, s * 0.3);
-      m2.rotation.y = rng() * TAU;
-      g.add(m2);
+    const m2 = new THREE.Mesh(new THREE.BoxGeometry(s * 0.95, s * 0.85, s * 0.9), mat);
+    m2.position.set(s * 0.72, s * 0.38, s * 0.32); m2.rotation.y = rng() * 0.6;
+    g.add(m2);
+    if (rng() < 0.45) {
+      const m3 = new THREE.Mesh(new THREE.BoxGeometry(s * 0.6, s * 0.5, s * 0.55), mat);
+      m3.position.set(-s * 0.7, s * 0.24, -s * 0.35); m3.rotation.y = rng() * 0.8;
+      g.add(m3);
     }
   } else if (kind === 'spire') {
-    const geo = rockGeos.spires[Math.floor(rng() * rockGeos.spires.length)];
-    const m = new THREE.Mesh(geo, mat);
     const s = 0.8 + rng() * 1.3;
-    m.scale.set(s, s * (0.8 + rng() * 0.7), s);
-    m.position.y = s * 1.3;
-    m.rotation.z = (rng() - 0.5) * 0.25;
-    m.rotation.y = rng() * TAU;
-    g.add(m);
+    const h = s * (1.1 + rng() * 0.7);
+    let yy = 0;
+    for (let i = 0; i < 3; i++) {
+      const w = s * (1.15 - i * 0.27), hh = h * (0.62 - i * 0.09);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, hh, w), mat);
+      m.position.set((rng() - 0.5) * 0.18 * s, yy + hh / 2, (rng() - 0.5) * 0.18 * s);
+      m.rotation.y = (rng() - 0.5) * 0.5;
+      g.add(m); yy += hh * 0.82;
+    }
   } else if (kind === 'slab') {
-    const geo = rockGeos.slabs[Math.floor(rng() * rockGeos.slabs.length)];
-    const m = new THREE.Mesh(geo, mat);
     const s = 0.9 + rng() * 1.5;
-    m.scale.setScalar(s);
-    m.position.y = s * 0.2;
-    m.rotation.y = rng() * TAU;
-    g.add(m);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(s * 3.0, s * 0.5, s * 2.2), mat);
+    base.position.y = s * 0.25; base.rotation.y = (rng() - 0.5) * 0.4;
+    g.add(base);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(s * 1.8, s * 0.34, s * 1.3), mat);
+    top.position.set(s * 0.3, s * 0.62, -s * 0.2); top.rotation.y = rng() * 0.8;
+    g.add(top);
   } else {
     for (let i = 0; i < 3; i++) {
-      const m = new THREE.Mesh(rockGeos.smalls[Math.floor(rng() * 3)], mat);
       const s = 0.22 + rng() * 0.4;
-      m.scale.setScalar(s);
-      m.position.set((rng() - 0.5) * 1.1, s * 0.5, (rng() - 0.5) * 1.1);
-      m.rotation.set(rng() * 3, rng() * 3, rng() * 3);
+      const m = new THREE.Mesh(new THREE.BoxGeometry(s * 1.5, s * 1.1, s * 1.3), mat);
+      m.position.set((rng() - 0.5) * 1.0, s * 0.55, (rng() - 0.5) * 1.0);
+      m.rotation.y = rng() * 3;
       g.add(m);
     }
   }
@@ -417,14 +426,15 @@ export function makeRock(rng, kind, matName) {
 
 export function makeFern(rng, scale = 1) {
   const g = new THREE.Group();
-  const mat = leafMat();
+  const mat = new THREE.MeshStandardMaterial({ color: 0x3d8a3a, roughness: 0.86, flatShading: true });
+  const mat2 = new THREE.MeshStandardMaterial({ color: 0x63b04a, roughness: 0.86, flatShading: true });
   const n = 6 + Math.floor(rng() * 3);
   for (let i = 0; i < n; i++) {
     const len = (0.8 + rng() * 0.7) * scale;
-    const f = new THREE.Mesh(frondGeometry(len, 0.34 * scale, 1.25, 5, rgb(46, 100, 46), rgb(120, 178, 72)), mat);
-    f.position.set((rng() - 0.5) * 0.2, 0.05, (rng() - 0.5) * 0.2);
+    const f = new THREE.Mesh(new THREE.BoxGeometry(0.16 * scale, 0.05 * scale, len), i % 2 ? mat : mat2);
+    f.position.set((rng() - 0.5) * 0.2, 0.16 + rng() * 0.1, (rng() - 0.5) * 0.2);
     f.rotation.y = (i / n) * TAU + rng() * 0.4;
-    f.rotation.x = -0.35 - rng() * 0.35;
+    f.rotation.x = 0.4 + rng() * 0.35;
     g.add(f);
   }
   return g;
@@ -434,9 +444,10 @@ export function makeBush(rng, scale = 1) {
   const g = new THREE.Group();
   const cols = [0x3f7a3a, 0x4c8a42, 0x356b34];
   for (let i = 0; i < 4; i++) {
-    const m = new THREE.Mesh(new THREE.IcosahedronGeometry((0.5 + rng() * 0.35) * scale, 1), new THREE.MeshStandardMaterial({ color: cols[Math.floor(rng() * 3)], roughness: 0.95, flatShading: true }));
+    const w = (0.75 + rng() * 0.5) * scale;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, w * 0.72, w), new THREE.MeshStandardMaterial({ color: cols[Math.floor(rng() * 3)], roughness: 0.95, flatShading: true }));
     m.position.set((rng() - 0.5) * 0.9 * scale, (0.3 + rng() * 0.25) * scale, (rng() - 0.5) * 0.9 * scale);
-    m.scale.y = 0.75;
+    m.rotation.y = rng() * Math.PI;
     g.add(m);
   }
   return g;
@@ -445,15 +456,17 @@ export function makeBush(rng, scale = 1) {
 /* ── 채집 가능한 채소·열매 모델 ───────────────────────── */
 export function makeCarrot() {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.ConeGeometry(0.19, 0.62, 9), new THREE.MeshStandardMaterial({ color: 0xf07f22, roughness: 0.65 }));
-  body.rotation.x = Math.PI; body.position.y = 0.33;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.5, 0.26), new THREE.MeshStandardMaterial({ color: 0xf07f22, roughness: 0.65, flatShading: true }));
+  body.position.y = 0.3;
   g.add(body);
-  const leafM = new THREE.MeshStandardMaterial({ color: 0x4f9f3c, roughness: 0.8 });
-  for (let i = 0; i < 5; i++) {
-    const l = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.46, 5), leafM);
-    l.position.set(Math.cos(i * 1.26) * 0.07, 0.86, Math.sin(i * 1.26) * 0.07);
-    l.rotation.z = Math.cos(i * 1.26) * 0.45;
-    l.rotation.x = -Math.sin(i * 1.26) * 0.45;
+  const tip = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.14), body.material);
+  tip.position.y = 0.02; g.add(tip);
+  const leafM = new THREE.MeshStandardMaterial({ color: 0x4f9f3c, roughness: 0.8, flatShading: true });
+  for (let i = 0; i < 4; i++) {
+    const l = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.42, 0.07), leafM);
+    l.position.set(Math.cos(i * 1.57) * 0.07, 0.84, Math.sin(i * 1.57) * 0.07);
+    l.rotation.z = Math.cos(i * 1.57) * 0.32;
+    l.rotation.x = -Math.sin(i * 1.57) * 0.32;
     g.add(l);
   }
   return g;
@@ -461,16 +474,15 @@ export function makeCarrot() {
 
 export function makeCabbage() {
   const g = new THREE.Group();
-  const inner = new THREE.Mesh(new THREE.IcosahedronGeometry(0.3, 1), new THREE.MeshStandardMaterial({ color: 0xbfe07a, roughness: 0.75, flatShading: true }));
-  inner.position.y = 0.3; inner.scale.y = 0.85;
+  const inner = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.42, 0.5), new THREE.MeshStandardMaterial({ color: 0xbfe07a, roughness: 0.75, flatShading: true }));
+  inner.position.y = 0.28;
   g.add(inner);
   const outerM = new THREE.MeshStandardMaterial({ color: 0x6fb24c, roughness: 0.8, flatShading: true });
   for (let i = 0; i < 7; i++) {
-    const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.28, 7, 5), outerM);
+    const leaf = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.12, 0.5), outerM);
     const a = (i / 7) * TAU;
-    leaf.scale.set(0.95, 0.3, 0.75);
-    leaf.position.set(Math.cos(a) * 0.26, 0.2 + (i % 2) * 0.05, Math.sin(a) * 0.26);
-    leaf.rotation.y = -a; leaf.rotation.z = 0.35;
+    leaf.position.set(Math.cos(a) * 0.28, 0.18 + (i % 2) * 0.05, Math.sin(a) * 0.28);
+    leaf.rotation.y = -a + Math.PI / 2; leaf.rotation.z = 0.3;
     g.add(leaf);
   }
   return g;
@@ -478,20 +490,16 @@ export function makeCabbage() {
 
 export function makePumpkin() {
   const g = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ color: 0xe87b1e, roughness: 0.55 });
-  const lobes = 8;
-  for (let i = 0; i < lobes; i++) {
-    const a = (i / lobes) * TAU;
-    const lobe = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 8), mat);
-    lobe.scale.set(0.7, 0.92, 1.0);
-    lobe.position.set(Math.cos(a) * 0.2, 0.36, Math.sin(a) * 0.2);
-    lobe.rotation.y = -a + Math.PI / 2;
-    g.add(lobe);
+  const mat = new THREE.MeshStandardMaterial({ color: 0xe87b1e, roughness: 0.55, flatShading: true });
+  const core = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.5, 0.48), mat);
+  core.position.y = 0.36; g.add(core);
+  const side = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.5, 0.62), mat);
+  side.position.y = 0.36; g.add(side);
+  for (const s of [1, -1]) {
+    const l = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.44, 0.42), mat);
+    l.position.set(s * 0.38, 0.36, 0); g.add(l);
   }
-  const core = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 8), mat);
-  core.position.y = 0.36; core.scale.y = 0.82;
-  g.add(core);
-  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.07, 0.2, 6), new THREE.MeshStandardMaterial({ color: 0x4c6b2e, roughness: 0.9 }));
+  const stem = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.2, 0.12), new THREE.MeshStandardMaterial({ color: 0x4c6b2e, roughness: 0.9, flatShading: true }));
   stem.position.y = 0.74; stem.rotation.z = 0.25;
   g.add(stem);
   return g;
@@ -501,15 +509,16 @@ export function makeBerryBush(berryColor = 0xd9344a) {
   const g = new THREE.Group();
   const leafM = new THREE.MeshStandardMaterial({ color: 0x3d7d3f, roughness: 0.9, flatShading: true });
   for (let i = 0; i < 5; i++) {
-    const b = new THREE.Mesh(new THREE.IcosahedronGeometry(0.34 + (i % 2) * 0.12, 1), leafM);
+    const w = 0.5 + (i % 2) * 0.16;
+    const b = new THREE.Mesh(new THREE.BoxGeometry(w, w * 0.7, w), leafM);
     b.position.set(Math.cos(i * 1.4) * 0.3, 0.34 + (i % 3) * 0.12, Math.sin(i * 1.4) * 0.3);
-    b.scale.y = 0.8;
+    b.rotation.y = i * 0.7;
     g.add(b);
   }
-  const berryM = new THREE.MeshStandardMaterial({ color: berryColor, roughness: 0.35, emissive: berryColor, emissiveIntensity: 0.18 });
+  const berryM = new THREE.MeshStandardMaterial({ color: berryColor, roughness: 0.35, emissive: berryColor, emissiveIntensity: 0.18, flatShading: true });
   const spots = [[0.3, 0.5, 0.28], [-0.3, 0.44, 0.26], [0.12, 0.62, -0.32], [-0.24, 0.58, -0.24], [0.36, 0.36, -0.1], [-0.06, 0.74, 0.1], [0.05, 0.4, 0.42]];
   for (const [x, y, z] of spots) {
-    const b = new THREE.Mesh(new THREE.SphereGeometry(0.075, 7, 6), berryM);
+    const b = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.15), berryM);
     b.position.set(x, y, z);
     g.add(b);
   }
@@ -518,11 +527,13 @@ export function makeBerryBush(berryColor = 0xd9344a) {
 
 export function makeFernShoot() {
   const g = new THREE.Group();
-  const mat = leafMat();
+  const mat = new THREE.MeshStandardMaterial({ color: 0x4a9a44, roughness: 0.85, flatShading: true });
+  const mat2 = new THREE.MeshStandardMaterial({ color: 0x86c45a, roughness: 0.85, flatShading: true });
   for (let i = 0; i < 5; i++) {
-    const f = new THREE.Mesh(frondGeometry(0.55, 0.2, 1.35, 4, rgb(64, 124, 50), rgb(150, 200, 84)), mat);
+    const f = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.07, 0.55), i % 2 ? mat : mat2);
+    f.position.set(Math.cos((i / 5) * TAU) * 0.1, 0.2, Math.sin((i / 5) * TAU) * 0.1);
     f.rotation.y = (i / 5) * TAU;
-    f.rotation.x = -0.55;
+    f.rotation.x = 0.6;
     g.add(f);
   }
   return g;
@@ -530,31 +541,28 @@ export function makeFernShoot() {
 
 export function makeAvocado() {
   const g = new THREE.Group();
-  // 반으로 잘린 아보카도 — 껍질, 크림색 과육, 씨앗
-  const skin = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 10, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0x3f6b2a, roughness: 0.55 }));
-  skin.scale.set(0.95, 1.1, 1.35);
-  skin.position.y = 0.02;
+  // 반으로 잘린 아보카도(네모 블록 버전) — 껍질, 크림색 과육, 씨앗
+  const skin = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.22, 0.58), new THREE.MeshStandardMaterial({ color: 0x3f6b2a, roughness: 0.55, flatShading: true }));
+  skin.position.y = 0.11;
   g.add(skin);
-  const flesh = new THREE.Mesh(new THREE.SphereGeometry(0.235, 12, 10, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshStandardMaterial({ color: 0xd9e07a, roughness: 0.6 }));
-  flesh.scale.set(0.95, 1.1, 1.35);
-  flesh.position.y = 0.08;
+  const flesh = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.08, 0.5), new THREE.MeshStandardMaterial({ color: 0xd9e07a, roughness: 0.6, flatShading: true }));
+  flesh.position.y = 0.25;
   g.add(flesh);
-  const pit = new THREE.Mesh(new THREE.SphereGeometry(0.115, 10, 8), new THREE.MeshStandardMaterial({ color: 0x7a4a26, roughness: 0.45 }));
-  pit.scale.set(1, 0.8, 1);
-  pit.position.set(0, 0.22, -0.04);
+  const pit = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.12, 0.17), new THREE.MeshStandardMaterial({ color: 0x7a4a26, roughness: 0.45, flatShading: true }));
+  pit.position.set(0, 0.34, -0.04);
   g.add(pit);
   return g;
 }
 
 export function makeShell() {
   const g = new THREE.Group();
-  const m = new THREE.MeshStandardMaterial({ color: 0xf0d8c0, roughness: 0.55 });
-  const s = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), m);
-  s.scale.set(1, 0.35, 1.25); s.position.y = 0.06;
+  const m = new THREE.MeshStandardMaterial({ color: 0xf0d8c0, roughness: 0.55, flatShading: true });
+  const s = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.4), m);
+  s.position.y = 0.07;
   g.add(s);
   for (let i = 0; i < 4; i++) {
-    const r = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 4), m);
-    r.scale.set(0.5, 0.4, 1.4); r.position.set((i - 1.5) * 0.07, 0.1, 0); r.rotation.y = (i - 1.5) * 0.25;
+    const r = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.1, 0.26), m);
+    r.position.set((i - 1.5) * 0.065, 0.15, 0); r.rotation.y = (i - 1.5) * 0.2;
     g.add(r);
   }
   return g;
@@ -647,8 +655,10 @@ export function buildWorld(scene) {
     colors[i * 3] = c[0] * sh; colors[i * 3 + 1] = c[1] * sh; colors[i * 3 + 2] = c[2] * sh;
   }
   gg.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  gg.computeVertexNormals();
-  const ground = new THREE.Mesh(gg, new THREE.MeshStandardMaterial({ vertexColors: true, map: groundTexture(200), roughness: 1, metalness: 0 }));
+  // 20261225a: 논인덱스 + 평면 셰이딩으로 딱 떨어지는 각진 블록 지면
+  const ggFlat = gg.toNonIndexed();
+  ggFlat.computeVertexNormals();
+  const ground = new THREE.Mesh(ggFlat, new THREE.MeshStandardMaterial({ vertexColors: true, map: groundTexture(200), roughness: 1, metalness: 0, flatShading: true }));
   root.add(ground);
 
   // 바다 물
@@ -788,18 +798,26 @@ export function buildWorld(scene) {
   };
   {
     const t = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.ConeGeometry(2.3, 2.5, 4, 1), new THREE.MeshStandardMaterial({ color: 0xd8c498, roughness: 0.9, flatShading: true }));
-    body.rotation.y = Math.PI / 4; body.position.y = 1.25; t.add(body);
-    const door = new THREE.Mesh(new THREE.ConeGeometry(0.95, 1.45, 3, 1), new THREE.MeshStandardMaterial({ color: 0x4a3826, roughness: 1, flatShading: true }));
-    door.rotation.y = Math.PI; door.position.set(0, 0.72, 1.32); door.scale.z = 0.25; t.add(door);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.9, 5), new THREE.MeshStandardMaterial({ color: 0x6a4f30 }));
-    pole.position.y = 2.85; t.add(pole);
+    const tentM = new THREE.MeshStandardMaterial({ color: 0xd8c498, roughness: 0.9, flatShading: true });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.9, 1.5, 2.9), tentM);
+    body.position.y = 0.75; t.add(body);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.15, 2.0), tentM);
+    roof.position.y = 1.95; t.add(roof);
+    const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.45, 2.2), new THREE.MeshStandardMaterial({ color: 0xc8b283, roughness: 0.9, flatShading: true }));
+    ridge.position.y = 2.68; t.add(ridge);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.25, 0.08), new THREE.MeshStandardMaterial({ color: 0x4a3826, roughness: 1, flatShading: true }));
+    door.position.set(0, 0.66, 1.47); t.add(door);
+    const pole = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.9, 0.1), new THREE.MeshStandardMaterial({ color: 0x6a4f30, flatShading: true }));
+    pole.position.y = 3.15; t.add(pole);
     place(t, 4.6, -3.2, -0.5);
   }
   {
     const t = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.ConeGeometry(1.8, 2.05, 4, 1), new THREE.MeshStandardMaterial({ color: 0xa6532f, roughness: 0.9, flatShading: true }));
-    body.rotation.y = Math.PI / 4; body.position.y = 1.02; t.add(body);
+    const tentM2 = new THREE.MeshStandardMaterial({ color: 0xa6532f, roughness: 0.9, flatShading: true });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.25, 2.4), tentM2);
+    body.position.y = 0.62; t.add(body);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.95, 1.6), tentM2);
+    roof.position.y = 1.6; t.add(roof);
     place(t, -5.2, -2.4, 0.7);
   }
   const fire = new THREE.Group();
@@ -807,15 +825,15 @@ export function buildWorld(scene) {
     const stoneM = ROCK_MATS.gray;
     for (let i = 0; i < 7; i++) {
       const a = (i / 7) * TAU;
-      const st = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), stoneM);
-      st.position.set(Math.cos(a) * 0.72, 0.1, Math.sin(a) * 0.72);
-      st.rotation.set(rng() * 3, rng() * 3, 0);
+      const st = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.26, 0.34), stoneM);
+      st.position.set(Math.cos(a) * 0.72, 0.12, Math.sin(a) * 0.72);
+      st.rotation.y = rng() * 3;
       fire.add(st);
     }
-    const logM = new THREE.MeshStandardMaterial({ color: 0x5a3f26, roughness: 1 });
+    const logM = new THREE.MeshStandardMaterial({ color: 0x5a3f26, roughness: 1, flatShading: true });
     for (let i = 0; i < 3; i++) {
-      const log = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.1, 1.15, 6), logM);
-      log.rotation.z = Math.PI / 2 - 0.35; log.rotation.y = i * 2.1; log.position.y = 0.14;
+      const log = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.17, 0.17), logM);
+      log.rotation.z = -0.35; log.rotation.y = i * 2.1; log.position.y = 0.14;
       fire.add(log);
     }
     const flame = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.95, 7), new THREE.MeshBasicMaterial({ color: 0xff8a24, toneMapped: false, transparent: true, opacity: 0.92 }));
@@ -837,12 +855,12 @@ export function buildWorld(scene) {
       crate.add(b);
     }
     place(crate, -2.8, 2.2, 0.4);
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.95, 12), new THREE.MeshStandardMaterial({ color: 0x6e4c2c, roughness: 0.85 }));
+    const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.95, 0.82), new THREE.MeshStandardMaterial({ color: 0x6e4c2c, roughness: 0.85, flatShading: true }));
     barrel.position.y = 0.48; place(barrel, -1.5, 3.1, 0);
   }
   {
     const fg = new THREE.Group();
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 4.2, 6), new THREE.MeshStandardMaterial({ color: 0x6a4f30 }));
+    const pole = new THREE.Mesh(new THREE.BoxGeometry(0.11, 4.2, 0.11), new THREE.MeshStandardMaterial({ color: 0x6a4f30, flatShading: true }));
     pole.position.y = 2.1; fg.add(pole);
     const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.85, 4, 1), new THREE.MeshStandardMaterial({ color: 0xe8762f, side: THREE.DoubleSide, roughness: 0.85 }));
     flag.position.set(0.78, 3.6, 0); fg.add(flag);

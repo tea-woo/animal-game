@@ -1,5 +1,5 @@
 // DINO TAMER — 탐험가 플레이어 모델 (걷기·공격·탑승 자세)
-import THREE from './three.js?v=20261218c';
+import THREE from './three.js?v=20261225a';
 
 // iOS Safari는 viewport user-scalable=no를 무시하므로 터치 이벤트 레벨에서 더블탭·핀치 확대를 완전 차단한다.
 // (index.html 인라인 가드 + style.css touch-action + 본 가드의 3중 방어)
@@ -117,59 +117,82 @@ export function buildExplorer() {
   group.add(body);
   const SKIN = 0xe0b088, SHIRT = 0x5f7d4a, SHORTS = 0x8a7a4e, BOOT = 0x4a3424, HAT = 0xcdb47c, PACK = 0x8a5a32;
 
-  // 다리
+  // 20261225a: 로블록스풍 네모네모 블록 캐릭터 — 둥근 캡슐·구 대신 각진 박스(BoxGeometry)로만 구성
   function leg(side) {
     const hip = new THREE.Group();
-    hip.position.set(side * 0.11, 0.88, 0);
+    hip.position.set(side * 0.12, 0.88, 0);
     body.add(hip);
-    mesh(hip, new THREE.CapsuleGeometry(0.085, 0.26, 3, 8), SHORTS, 0, -0.19, 0);
+    mesh(hip, new THREE.BoxGeometry(0.19, 0.42, 0.21), SHORTS, 0, -0.2, 0, { flat: true });
     const knee = new THREE.Group();
     knee.position.y = -0.42;
     hip.add(knee);
-    mesh(knee, new THREE.CapsuleGeometry(0.062, 0.26, 3, 8), SKIN, 0, -0.2, 0);
-    const foot = mesh(knee, new THREE.CapsuleGeometry(0.07, 0.16, 3, 8), BOOT, 0, -0.43, 0.05);
-    foot.rotation.x = Math.PI / 2;
-    foot.scale.set(1.05, 1, 0.9);
-    return { hip, knee };
+    mesh(knee, new THREE.BoxGeometry(0.16, 0.36, 0.18), SKIN, 0, -0.19, 0, { flat: true });
+    mesh(knee, new THREE.BoxGeometry(0.185, 0.15, 0.3), BOOT, 0, -0.4, 0.05, { flat: true });
+    // 방어구(부츠) 표시용 박스 — 장착 시 색상 변경
+    const bootArmor = mesh(knee, new THREE.BoxGeometry(0.21, 0.22, 0.24), 0x8a5a32, 0, -0.26, 0.01, { flat: true });
+    bootArmor.visible = false;
+    return { hip, knee, bootArmor };
   }
   const legL = leg(-1), legR = leg(1);
 
   // 몸통 & 배낭
   const torso = new THREE.Group();
   body.add(torso);
-  const chest = mesh(torso, new THREE.CapsuleGeometry(0.19, 0.32, 4, 10), SHIRT, 0, 1.2, 0);
-  chest.scale.set(1.18, 1, 0.78);
-  mesh(torso, new THREE.CylinderGeometry(0.2, 0.2, 0.08, 10), BOOT, 0, 0.95, 0).scale.set(1.1, 1, 0.8);
-  const pack = mesh(torso, new THREE.BoxGeometry(0.34, 0.4, 0.2), PACK, 0, 1.24, -0.2);
-  mesh(torso, new THREE.CylinderGeometry(0.07, 0.07, 0.42, 8), 0x6a4626, 0, 1.05, -0.31);
-  mesh(torso, new THREE.BoxGeometry(0.05, 0.42, 0.04), 0x5a3a1e, -0.13, 1.3, 0.14).rotation.z = 0.08;
-  mesh(torso, new THREE.BoxGeometry(0.05, 0.42, 0.04), 0x5a3a1e, 0.13, 1.3, 0.14).rotation.z = -0.08;
+  mesh(torso, new THREE.BoxGeometry(0.46, 0.6, 0.28), SHIRT, 0, 1.2, 0, { flat: true });
+  mesh(torso, new THREE.BoxGeometry(0.49, 0.09, 0.31), BOOT, 0, 0.93, 0, { flat: true });
+  mesh(torso, new THREE.BoxGeometry(0.34, 0.4, 0.2), PACK, 0, 1.24, -0.23, { flat: true });
+  mesh(torso, new THREE.BoxGeometry(0.13, 0.42, 0.12), 0x6a4626, 0, 1.07, -0.33, { flat: true });
+  mesh(torso, new THREE.BoxGeometry(0.05, 0.42, 0.04), 0x5a3a1e, -0.14, 1.3, 0.15, { flat: true }).rotation.z = 0.08;
+  mesh(torso, new THREE.BoxGeometry(0.05, 0.42, 0.04), 0x5a3a1e, 0.14, 1.3, 0.15, { flat: true }).rotation.z = -0.08;
+  // 방어구(가슴) 표시용 박스 — 장착 시 색상 변경
+  const chestArmor = mesh(torso, new THREE.BoxGeometry(0.52, 0.42, 0.34), 0x8a5a32, 0, 1.26, 0, { flat: true });
+  chestArmor.visible = false;
+  const padL = mesh(torso, new THREE.BoxGeometry(0.18, 0.16, 0.3), 0x8a5a32, -0.3, 1.47, 0, { flat: true }); padL.visible = false;
+  const padR = mesh(torso, new THREE.BoxGeometry(0.18, 0.16, 0.3), 0x8a5a32, 0.3, 1.47, 0, { flat: true }); padR.visible = false;
+  // 20261225a: 배낭 등급별 블록 배낭 (작은 가죽 / 탐험가 / 쥬라기 대형) — 등급별 색상
+  const packSmall = mesh(torso, new THREE.BoxGeometry(0.44, 0.48, 0.26), 0x9a6a3a, 0, 1.2, -0.3, { flat: true });
+  packSmall.visible = false;
+  const packSmallRoll = mesh(torso, new THREE.BoxGeometry(0.36, 0.2, 0.2), 0x7a4f2a, 0, 1.49, -0.3, { flat: true });
+  packSmallRoll.visible = false;
+  const packExp = mesh(torso, new THREE.BoxGeometry(0.5, 0.56, 0.34), 0x3f6f9a, 0, 1.2, -0.34, { flat: true });
+  packExp.visible = false;
+  const packExpTop = mesh(torso, new THREE.BoxGeometry(0.4, 0.2, 0.26), 0x2f567a, 0, 1.53, -0.34, { flat: true });
+  packExpTop.visible = false;
+  const packMega = mesh(torso, new THREE.BoxGeometry(0.62, 0.68, 0.44), 0xb04a2e, 0, 1.22, -0.38, { flat: true });
+  packMega.visible = false;
+  const packMegaTop = mesh(torso, new THREE.BoxGeometry(0.5, 0.22, 0.34), 0x8a3420, 0, 1.62, -0.38, { flat: true });
+  packMegaTop.visible = false;
 
   // 팔
   function arm(side) {
     const sh = new THREE.Group();
-    sh.position.set(side * 0.26, 1.4, 0);
+    sh.position.set(side * 0.31, 1.43, 0);
     torso.add(sh);
-    mesh(sh, new THREE.CapsuleGeometry(0.062, 0.24, 3, 8), SHIRT, 0, -0.15, 0);
+    mesh(sh, new THREE.BoxGeometry(0.15, 0.34, 0.17), SHIRT, 0, -0.16, 0, { flat: true });
     const el = new THREE.Group();
     el.position.y = -0.32;
     sh.add(el);
-    mesh(el, new THREE.CapsuleGeometry(0.05, 0.22, 3, 8), SKIN, 0, -0.15, 0);
-    const hand = mesh(el, new THREE.SphereGeometry(0.062, 8, 6), SKIN, 0, -0.31, 0);
+    mesh(el, new THREE.BoxGeometry(0.13, 0.3, 0.15), SKIN, 0, -0.15, 0, { flat: true });
+    const hand = mesh(el, new THREE.BoxGeometry(0.15, 0.15, 0.16), SKIN, 0, -0.32, 0, { flat: true });
     return { sh, el, hand };
   }
   const armL = arm(-1), armR = arm(1);
 
-  // 머리 & 사파리 모자
+  // 머리 & 사파리 모자 (모두 박스 블록)
   const headG = new THREE.Group();
   headG.position.set(0, 1.66, 0);
   torso.add(headG);
-  mesh(headG, new THREE.SphereGeometry(0.155, 12, 10), SKIN, 0, 0, 0);
-  mesh(headG, new THREE.SphereGeometry(0.155, 12, 10), 0x3a2a1e, 0, 0.03, -0.03).scale.set(1.02, 1.0, 0.98); // 머리카락 뒤
-  for (const s of [1, -1]) mesh(headG, new THREE.SphereGeometry(0.02, 6, 5), 0x1a1410, s * 0.06, 0.01, 0.145);
-  const brim = mesh(headG, new THREE.CylinderGeometry(0.27, 0.29, 0.028, 14), HAT, 0, 0.105, 0.02);
-  mesh(headG, new THREE.CylinderGeometry(0.13, 0.16, 0.15, 12), HAT, 0, 0.19, 0);
-  mesh(headG, new THREE.CylinderGeometry(0.162, 0.162, 0.035, 12), 0x6a4f30, 0, 0.13, 0);
+  mesh(headG, new THREE.BoxGeometry(0.32, 0.32, 0.32), SKIN, 0, 0.02, 0, { flat: true });
+  mesh(headG, new THREE.BoxGeometry(0.335, 0.16, 0.335), 0x3a2a1e, 0, 0.15, -0.015, { flat: true }); // 머리카락 뒤
+  for (const s of [1, -1]) mesh(headG, new THREE.BoxGeometry(0.05, 0.05, 0.03), 0x1a1410, s * 0.075, 0.03, 0.165, { flat: true });
+  mesh(headG, new THREE.BoxGeometry(0.56, 0.045, 0.54), HAT, 0, 0.235, 0.03, { flat: true }); // 챙
+  mesh(headG, new THREE.BoxGeometry(0.34, 0.17, 0.34), HAT, 0, 0.33, 0, { flat: true }); // 모자 몸통
+  mesh(headG, new THREE.BoxGeometry(0.35, 0.05, 0.35), 0x6a4f30, 0, 0.265, 0, { flat: true }); // 띠
+  // 방어구(투구) 표시용 박스 — 장착 시 색상 변경
+  const helmArmor = mesh(headG, new THREE.BoxGeometry(0.37, 0.22, 0.37), 0x8a5a32, 0, 0.2, 0, { flat: true });
+  helmArmor.visible = false;
+  const helmCrest = mesh(headG, new THREE.BoxGeometry(0.08, 0.14, 0.26), 0x8a5a32, 0, 0.35, -0.02, { flat: true });
+  helmCrest.visible = false;
 
   // (20261218c) 기본 창 제거 — 핫바에서 아무것도 고르지 않으면 오른손에 어떤 소품도 들지 않는 완전 빈손.
   // 손에 드는 것은 핫바에서 고른 아이템(heldGroup)뿐이다.
@@ -193,6 +216,21 @@ export function buildExplorer() {
   const rig = {
     group, body, torso, headG, legL, legR, armL, armR, heldGroup, heldMeshes,
     riding: false, swingT: 0, phase: 0, heldKind: null,
+    // 20261225a: 장갑(방어구) 외형 — 투구·가슴·부츠 색상 박스 표시
+    setEquipment(eq = {}) {
+      const col = (id) => id && /^iron_/.test(id) ? 0x9aa4ae : id && /^bone_/.test(id) ? 0xddd6c2 : id && /^obsidian_/.test(id) ? 0x3b2f4a : 0x8a5a32;
+      helmArmor.visible = !!eq.helm; helmCrest.visible = !!eq.helm;
+      if (eq.helm) { const c = col(eq.helm); helmArmor.material.color.setHex(c); helmCrest.material.color.setHex(c); }
+      chestArmor.visible = !!eq.chest; padL.visible = !!eq.chest; padR.visible = !!eq.chest;
+      if (eq.chest) { const c = col(eq.chest); chestArmor.material.color.setHex(c); padL.material.color.setHex(c); padR.material.color.setHex(c); }
+      legL.bootArmor.visible = !!eq.boots; legR.bootArmor.visible = !!eq.boots;
+      if (eq.boots) { const c = col(eq.boots); legL.bootArmor.material.color.setHex(c); legR.bootArmor.material.color.setHex(c); }
+    },
+    setBackpack(kind) {
+      packSmall.visible = packSmallRoll.visible = kind === 'small_pack';
+      packExp.visible = packExpTop.visible = kind === 'explorer_pack';
+      packMega.visible = packMegaTop.visible = kind === 'mega_pack';
+    },
     swing() { this.swingT = 0.34; },
     // 손에 보이는 소품 목록(핫바에서 고른 아이템만). 기본 창 같은 상시 소품은 없다.
     visibleHeldItems() {

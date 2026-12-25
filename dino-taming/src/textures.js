@@ -1,5 +1,5 @@
 // DINO TAMER — 절차적 캔버스 텍스처 (피부 비늘·무늬, 지면, 빛망울, 하늘, 구름, 하트)
-import THREE from './three.js?v=20261218c';
+import THREE from './three.js?v=20261225a';
 
 function cv(w, h) {
   const c = document.createElement('canvas');
@@ -160,6 +160,17 @@ export function groundTexture() {
     g.strokeStyle = Math.random() < 0.6 ? 'rgba(40,70,30,0.16)' : 'rgba(120,140,70,0.16)';
     g.lineWidth = 1 + Math.random();
     g.beginPath(); g.moveTo(x, y); g.lineTo(x + (Math.random() - 0.5) * 6, y - 4 - Math.random() * 7); g.stroke();
+  }
+  // 20261225a: 네모네모 복셀 격자무늬 — 32px 블록 타일마다 밝고 어두운 사각 패턴 + 경계선
+  for (let gy = 0; gy < H; gy += 32) {
+    for (let gx = 0; gx < W; gx += 32) {
+      const odd = ((gx / 32) + (gy / 32)) % 2;
+      g.fillStyle = odd ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.035)';
+      g.fillRect(gx, gy, 32, 32);
+      g.strokeStyle = 'rgba(20,30,10,0.16)';
+      g.lineWidth = 2;
+      g.strokeRect(gx + 1, gy + 1, 30, 30);
+    }
   }
   return tex(c, 58);
 }

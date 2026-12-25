@@ -1,14 +1,14 @@
-// DINO TAMER — 공룡 11종 3D 모델 & 절차적 애니메이션
-import THREE from './three.js?v=20261218c';
-import { skinTexture } from './textures.js?v=20261218c';
-import { clamp, lerp, smoothstep, rgb, mixRgb, TAU } from './util.js?v=20261218c';
+// DINO TAMER — 공룡 54종 3D 모델 & 절차적 애니메이션
+import THREE from './three.js?v=20261225a';
+import { skinTexture } from './textures.js?v=20261225a';
+import { clamp, lerp, smoothstep, rgb, mixRgb, TAU } from './util.js?v=20261225a';
 
 /* ── 공용 머티리얼·지오메트리 헬퍼 ─────────────────── */
 const vcolMats = {}, colMats = {}, plainMats = {};
 function vcolMat(kind) {
   if (!vcolMats[kind]) {
     const t = skinTexture(kind);
-    vcolMats[kind] = new THREE.MeshStandardMaterial({ map: t, bumpMap: t, bumpScale: 0.4, vertexColors: true, roughness: 0.76, metalness: 0.02 });
+    vcolMats[kind] = new THREE.MeshStandardMaterial({ map: t, bumpMap: t, bumpScale: 0.4, vertexColors: true, roughness: 0.76, metalness: 0.02, flatShading: true });
   }
   return vcolMats[kind];
 }
@@ -17,7 +17,7 @@ function colMat(kind, color) {
   const key = kind + ':' + (Array.isArray(color) ? color.map((v) => v.toFixed(3)).join(',') : color);
   if (!colMats[key]) {
     const t = skinTexture(kind);
-    colMats[key] = new THREE.MeshStandardMaterial({ map: t, bumpMap: t, bumpScale: 0.35, color: toColor(color), roughness: 0.8, metalness: 0.02 });
+    colMats[key] = new THREE.MeshStandardMaterial({ map: t, bumpMap: t, bumpScale: 0.35, color: toColor(color), roughness: 0.8, metalness: 0.02, flatShading: true });
   }
   return colMats[key];
 }
@@ -27,7 +27,7 @@ function plainMat(color, opts = {}) {
     plainMats[key] = new THREE.MeshStandardMaterial({
       color, roughness: opts.roughness ?? 0.6, metalness: opts.metalness ?? 0,
       emissive: opts.emissive ?? 0x000000, emissiveIntensity: opts.emissiveIntensity ?? 0,
-      side: opts.side ?? THREE.FrontSide, flatShading: !!opts.flat, map: opts.map || null, bumpMap: opts.map || null, bumpScale: 0.3,
+      side: opts.side ?? THREE.FrontSide, flatShading: opts.flat !== false, map: opts.map || null, bumpMap: opts.map || null, bumpScale: 0.3,
     });
   }
   return plainMats[key];
@@ -39,62 +39,56 @@ function texMat(color, kind, opts = {}) {
     plainMats[key] = new THREE.MeshStandardMaterial({
       map: t, bumpMap: t, bumpScale: 0.4, color, roughness: opts.roughness ?? 0.75, metalness: opts.metalness ?? 0.02,
       emissive: opts.emissive ?? 0x000000, emissiveIntensity: opts.emissiveIntensity ?? 0,
-      side: opts.side ?? THREE.FrontSide,
+      side: opts.side ?? THREE.FrontSide, flatShading: true,
     });
   }
   return plainMats[key];
 }
 
 const capCache = {};
+// 20261225a: 로블록스풍 네모네모 블록 — 캡슐 대신 각진 박스 (기존 호출부 시그니처 그대로: len=전체 길이, r=반폭)
 function capsuleGeo(len, r) {
   const L = Math.max(0.03, len), R = Math.min(r, L * 0.49);
   const key = L.toFixed(2) + '_' + R.toFixed(2);
-  if (!capCache[key]) capCache[key] = new THREE.CapsuleGeometry(R, Math.max(0.01, L - 2 * R), 3, 8);
+  if (!capCache[key]) capCache[key] = new THREE.BoxGeometry(R * 2, L, R * 2);
   return capCache[key];
 }
 let _unitSphere = null;
+// 20261225a: 구 대신 2×2×2 박스 (scale.setScalar(r)로 부르면 한 변 2r 정육면체)
 function unitSphereGeo() {
-  if (!_unitSphere) _unitSphere = new THREE.SphereGeometry(1, 10, 8);
+  if (!_unitSphere) _unitSphere = new THREE.BoxGeometry(2, 2, 2);
   return _unitSphere;
 }
 
-// 몸통 스윕 지오메트리 (타원 단면을 z축으로 쓸어 올린 유기적 튜브)
+// 20261225a: 몸통·목·꼬리·머리 전용 박스형 스윕 — 동그란 원형 단면 대신 4각(사각 단면)을 z축으로 쌓아 각진 블록 실루엣을 만든다
 export function sweepGeometry(ringsIn, radial = 12) {
   const rings = [...ringsIn].sort((a, b) => a.z - b.z);
   const pos = [], col = [], uv = [], idx = [];
   const n = rings.length;
+  const C = [[1, 1], [-1, 1], [-1, -1], [1, -1]];
   for (let i = 0; i < n; i++) {
     const r = rings[i];
     const top = r.top, belly = r.belly || r.top;
-    for (let j = 0; j <= radial; j++) {
-      const a = (j / radial) * TAU;
-      const cx = Math.cos(a), sy = Math.sin(a);
-      pos.push(cx * r.rx, (r.y || 0) + sy * r.ry, r.z);
-      const k = smoothstep(-0.25, 0.5, sy);
-      let c = mixRgb(belly, top, k);
-      if (sy > 0.72) { const d = ((sy - 0.72) / 0.28) * 0.16; c = [c[0] * (1 - d), c[1] * (1 - d), c[2] * (1 - d)]; }
+    const y0 = r.y || 0;
+    for (let j = 0; j < 4; j++) {
+      const sx = C[j][0], sy = C[j][1];
+      pos.push(sx * r.rx, y0 + sy * r.ry, r.z);
+      const c = sy > 0 ? top : belly;
       col.push(c[0], c[1], c[2]);
-      uv.push((j / radial) * 2, i * 0.26);
+      uv.push((j / 4) * 2, i * 0.26);
     }
   }
-  const row = radial + 1;
+  const row = 4;
   for (let i = 0; i < n - 1; i++) {
-    for (let j = 0; j < radial; j++) {
-      const a = i * row + j, b = a + row, c = a + 1, d = b + 1;
+    for (let j = 0; j < 4; j++) {
+      const a = i * row + j, b = a + row, c = i * row + ((j + 1) % 4), d = (i + 1) * row + ((j + 1) % 4);
       idx.push(a, c, b, b, c, d);
     }
   }
-  const first = rings[0], last = rings[n - 1];
-  const cA = mixRgb(first.belly || first.top, first.top, 0.3);
-  const c0 = pos.length / 3;
-  pos.push(0, first.y || 0, first.z - 0.015); col.push(cA[0], cA[1], cA[2]); uv.push(0.5, 0);
-  for (let j = 0; j < radial; j++) idx.push(c0, j + 1, j);
-  const cB = mixRgb(last.belly || last.top, last.top, 0.3);
-  const c1 = pos.length / 3;
-  pos.push(0, last.y || 0, last.z + 0.015); col.push(cB[0], cB[1], cB[2]); uv.push(0.5, n * 0.26);
-  const base = (n - 1) * row;
-  for (let j = 0; j < radial; j++) idx.push(c1, base + j, base + j + 1);
-
+  // 양 끝 단면 (뒤 = -Z, 앞 = +Z)
+  const b0 = 0, f0 = (n - 1) * row;
+  idx.push(b0, b0 + 2, b0 + 1, b0, b0 + 3, b0 + 2);
+  idx.push(f0, f0 + 1, f0 + 2, f0, f0 + 2, f0 + 3);
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
@@ -174,7 +168,7 @@ function buildLeg(parent, o) {
   foot.scale.set(footR, footH, footLen);
   const toes = o.toes ?? 3;
   const toeMat = colMat(kind, o.footColor || o.colorLower || o.color);
-  const clawMat = plainMat(o.clawColor ?? 0x33281f, { roughness: 0.45 });
+  const clawMat = plainMat(o.clawColor ?? 0xf0e8d4, { roughness: 0.45 });
   for (let i = 0; i < toes; i++) {
     const off = (i - (toes - 1) / 2) * footR * 0.78;
     const toe = addMesh(ankle, capsuleGeo(footLen * 0.9, footR * 0.42), toeMat, off, -footH * 0.78, footLen * 0.52);
@@ -216,7 +210,7 @@ function addEyes(parent, x, y, z, r, iris = 0xf2a23a) {
   for (const s of [1, -1]) {
     addMesh(parent, unitSphereGeo(), dark, s * x, y, z).scale.setScalar(r);
     addMesh(parent, unitSphereGeo(), glow, s * (x + r * 0.55), y + r * 0.1, z + r * 0.35).scale.setScalar(r * 0.42);
-    const brow = addMesh(parent, new THREE.CapsuleGeometry(r * 0.36, r * 1.1, 2, 6), plainMat(0x2a2018, { roughness: 0.8 }), s * (x * 0.98), y + r * 0.82, z + r * 0.1);
+    const brow = addMesh(parent, capsuleGeo(r * 1.1, r * 0.36), plainMat(0x2a2018, { roughness: 0.8 }), s * (x * 0.98), y + r * 0.82, z + r * 0.1);
     brow.rotation.z = Math.PI / 2 + s * 0.18;
   }
 }
@@ -875,7 +869,7 @@ function buildPtera() {
    ══════════════════════════════════════════════════════ */
 function buildRex() {
   const g = new THREE.Group();
-  const kind = 'mottle';
+  const kind = 'stripes';
   const top = rgb(98, 72, 54), belly = rgb(214, 194, 158), dark = rgb(74, 54, 42);
   const body = new THREE.Group(); g.add(body);
   slimTorso(bodyMesh(body, [
@@ -897,8 +891,8 @@ function buildRex() {
   }
 
   const legs = [
-    buildLeg(body, { x: -0.85, y: 2.96, z: -0.15, upperLen: 1.45, upperR: 0.62, lowerLen: 1.35, lowerR: 0.3, footLen: 1.0, footR: 0.36, footH: 0.16, kind, color: dark, colorLower: top, footColor: top, clawColor: 0x241c16, toes: 3 }),
-    buildLeg(body, { x: 0.85, y: 2.96, z: -0.15, upperLen: 1.45, upperR: 0.62, lowerLen: 1.35, lowerR: 0.3, footLen: 1.0, footR: 0.36, footH: 0.16, kind, color: dark, colorLower: top, footColor: top, clawColor: 0x241c16, toes: 3 }),
+    buildLeg(body, { x: -0.85, y: 2.96, z: -0.15, upperLen: 1.45, upperR: 0.62, lowerLen: 1.35, lowerR: 0.3, footLen: 1.0, footR: 0.36, footH: 0.16, kind, color: dark, colorLower: top, footColor: top, clawColor: 0xf0e8d4, toes: 3 }),
+    buildLeg(body, { x: 0.85, y: 2.96, z: -0.15, upperLen: 1.45, upperR: 0.62, lowerLen: 1.35, lowerR: 0.3, footLen: 1.0, footR: 0.36, footH: 0.16, kind, color: dark, colorLower: top, footColor: top, clawColor: 0xf0e8d4, toes: 3 }),
   ];
 
   // 작은 앞발
@@ -909,7 +903,7 @@ function buildRex() {
     const el = new THREE.Group(); el.position.y = -0.46; el.rotation.x = -1.25; sh.add(el);
     addMesh(el, capsuleGeo(0.4, 0.1), colMat(kind, top), 0, -0.2, 0);
     for (let k = 0; k < 2; k++) {
-      const cl = addMesh(el, new THREE.ConeGeometry(0.035, 0.2, 5), plainMat(0x241c16, { roughness: 0.4 }), (k - 0.5) * 0.06, -0.44, 0.03);
+      const cl = addMesh(el, new THREE.ConeGeometry(0.035, 0.2, 5), plainMat(0xf0e8d4, { roughness: 0.4 }), (k - 0.5) * 0.06, -0.44, 0.03);
       cl.rotation.x = Math.PI - 0.5;
     }
     arms.push({ sh, el });
@@ -928,7 +922,7 @@ function buildRex() {
   const head = new THREE.Group();
   head.position.set(0, 0.2, 0.86);
   head.rotation.x = 0.5;
-  head.scale.setScalar(1.24);
+  head.scale.setScalar(1.42);
   neck.add(head);
   bodyMesh(head, [
     { z: -0.14, y: 0.05, rx: 0.5, ry: 0.52, top: dark, belly },
@@ -948,8 +942,8 @@ function buildRex() {
     { z: 1.34, y: -0.05, rx: 0.16, ry: 0.08, top: rgb(156, 126, 98), belly: rgb(206, 186, 150) },
   ], kind, 10);
   const teethMat = plainMat(0xf2e8d0, { roughness: 0.35 });
-  addTeeth(head, { z0: 0.52, z1: 1.44, yTop: -0.28, yBot: -0.2, rows: 1, perRow: 7, size: 0.075, dir: -1, mat: teethMat, xAt: (r) => (r ? 0.2 : 0.34) });
-  addTeeth(jaw, { z0: 0.28, z1: 1.26, yTop: 0.11, yBot: 0.08, rows: 1, perRow: 6, size: 0.06, dir: 1, mat: teethMat, xAt: 0.25 });
+  addTeeth(head, { z0: 0.52, z1: 1.44, yTop: -0.28, yBot: -0.2, rows: 1, perRow: 8, size: 0.095, dir: -1, mat: teethMat, xAt: (r) => (r ? 0.2 : 0.36) });
+  addTeeth(jaw, { z0: 0.28, z1: 1.26, yTop: 0.11, yBot: 0.08, rows: 1, perRow: 7, size: 0.075, dir: 1, mat: teethMat, xAt: 0.27 });
   // 콧구멍
   for (const s of [1, -1]) addMesh(head, unitSphereGeo(), plainMat(0x2a1e18, { roughness: 1 }), s * 0.1, 0.08, 1.46).scale.setScalar(0.055);
   addEyes(head, 0.42, 0.22, 0.4, 0.075, 0xf0a030);
@@ -960,7 +954,7 @@ function buildRex() {
   }
 
   const bodyBaseY = body.position.y;
-  const rig = makeRig(g, { speciesId: 'rex', radius: 2.2, height: 5.5, seat: { x: 0, y: 4.72, z: -0.32 }, kind: 'biped' });
+  const rig = makeRig(g, { speciesId: 'rex', radius: 2.2, height: 5.5, seat: { x: 0, y: 4.72, z: -0.32 }, kind: 'biped', saddleHint: { halfW: 1.28, topY: 4.86, bottomY: 2.32 } });
   rig.update = (time, dt, gait, state = {}) => {
     stepAct(rig, dt);
     const ph = rig.phase;
@@ -985,11 +979,11 @@ function buildRex() {
     let neckRX = -0.48 + Math.sin(time * 1.1) * 0.04 + Math.sin(ph * 2) * 0.025 * gait;
     let headRX = 0.5 + Math.sin(time * 0.9 + 0.5) * 0.03;
     let headRY = Math.sin(time * 0.45) * 0.12 * (1 - gait);
-    let jawOpen = 0.05 + Math.max(0, Math.sin(time * 0.6)) * 0.04;
+    let jawOpen = 0.16 + Math.max(0, Math.sin(time * 0.6)) * 0.05;
     let lunge = 0;
     if (rig.act.name === 'roar') {
       const p = actP(rig), e = bump(p);
-      neckRX = -0.48 - 0.42 * e; headRX = 0.5 - 0.28 * e; jawOpen = 0.05 + 0.72 * e;
+      neckRX = -0.48 - 0.42 * e; headRX = 0.5 - 0.28 * e; jawOpen = 0.16 + 0.66 * e;
       headRY = Math.sin(p * 44) * 0.05 * e; body.rotation.x = 0.02 - 0.1 * e;
     } else if (rig.act.name === 'attack') {
       const p = actP(rig), e = bump(Math.min(1, p * 1.2));
@@ -1267,7 +1261,7 @@ function buildSpino() {
   addEyes(head, 0.25, 0.16, 0.2, 0.055);
 
   const bodyBaseY = body.position.y;
-  const rig = makeRig(g, { speciesId: 'spino', radius: 2.0, height: 6.0, seat: { x: 0, y: 4.04, z: 0.78 }, kind: 'biped' });
+  const rig = makeRig(g, { speciesId: 'spino', radius: 2.0, height: 6.0, seat: { x: 0, y: 4.04, z: 0.78 }, kind: 'biped', saddleHint: { halfW: 1.05, topY: 4.13, bottomY: 2.1 } });
   rig.update = (time, dt, gait, state = {}) => {
     stepAct(rig, dt);
     const ph = rig.phase;
@@ -2343,6 +2337,42 @@ function buildTheropod(cfg) {
       f.rotation.x = -1.9; f.rotation.z = (i - 1) * 0.3;
     }
   }
+  // 20261225a: 등 가시 능선 (인도미누스 렉스 — 몸통과 꼬리를 따라 솟은 가시)
+  if (cfg.dorsalSpikes) {
+    const dsMat = plainMat(cfg.spikeColor ?? 0xd8d4c8, { roughness: 0.5 });
+    const dsLen = (cfg.dorsalSpikes === true ? 0.34 : cfg.dorsalSpikes) * S;
+    for (let i = 0; i < 7; i++) {
+      const t = i / 6;
+      const z = lerp(-0.5 * S, 0.72 * S, t);
+      const y = (1.34 + 0.07 * Math.sin(t * Math.PI)) * S * bulk;
+      const sp = addMesh(body, new THREE.ConeGeometry(0.055 * S, dsLen * (0.72 + 0.28 * Math.sin(t * Math.PI)), 5), dsMat, 0, y, z);
+      sp.rotation.x = -0.34; sp.scale.z = 0.42;
+    }
+    tail.forEach((j, i) => {
+      if (i > 3) return;
+      const sp = addMesh(j, new THREE.ConeGeometry(0.05 * S, dsLen * (0.68 - i * 0.09), 5), dsMat, 0, 0.16 * S * bulk, -(tailTotal / nTail) * 0.45);
+      sp.rotation.x = -0.52; sp.scale.z = 0.42;
+    });
+  }
+  // 20261225a: 꼬리 가시깃·독침 꼬리 (스콜피오스 렉스)
+  if (cfg.tailQuills) {
+    const qMat = plainMat(cfg.quillColor ?? 0x2f2620, { roughness: 0.45 });
+    tail.forEach((j, i) => {
+      for (let k = 0; k < 3; k++) {
+        const a = (k / 3) * Math.PI * 2 + i * 0.55;
+        const q = addMesh(j, new THREE.ConeGeometry(0.038 * S, (0.34 - i * 0.022) * S, 5), qMat, Math.cos(a) * 0.1 * S, Math.sin(a) * 0.1 * S + 0.05 * S, -(tailTotal / nTail) * 0.5);
+        q.rotation.z = -Math.cos(a) * 1.1; q.rotation.x = -0.55 - Math.sin(a) * 0.5;
+      }
+    });
+    if (cfg.stinger) {
+      const last = tail[tail.length - 1];
+      const lastLen = tailTotal / nTail;
+      const st1 = addMesh(last, new THREE.ConeGeometry(0.075 * S, 0.42 * S, 6), qMat, 0, 0.12 * S, -lastLen * 0.75);
+      st1.rotation.x = -1.15;
+      const st2 = addMesh(last, new THREE.ConeGeometry(0.045 * S, 0.34 * S, 6), qMat, 0, 0.42 * S, -lastLen * 0.95);
+      st2.rotation.x = -0.25;
+    }
+  }
   // 등 융기(바리오닉스 등) / 작은 돛
   if (cfg.spineRidge) {
     for (let i = 0; i < 6; i++) {
@@ -2400,8 +2430,8 @@ function buildTheropod(cfg) {
     addMesh(jaw, new THREE.ConeGeometry(0.06 * hs, 0.24 * hs, 6), bk, 0, -0.02 * hs, 0.68 * hs * sn).rotation.x = Math.PI / 2;
   } else {
     const teethMat = plainMat(0xf4ecd8, { roughness: 0.35 });
-    addTeeth(head, { z0: 0.22 * hs * sn, z1: 0.58 * hs * sn, yTop: -0.06 * hs, yBot: -0.045 * hs, rows: 1, perRow: 5, size: 0.032 * hs * (cfg.teeth || 1), dir: -1, mat: teethMat, xAt: () => 0.085 * hs });
-    addTeeth(jaw, { z0: 0.12 * hs * sn, z1: 0.5 * hs * sn, yTop: 0.025 * hs, yBot: 0.012 * hs, rows: 1, perRow: 4, size: 0.024 * hs * (cfg.teeth || 1), dir: 1, mat: teethMat, xAt: () => 0.07 * hs });
+    addTeeth(head, { z0: 0.22 * hs * sn, z1: 0.58 * hs * sn, yTop: -0.06 * hs, yBot: -0.045 * hs, rows: 1, perRow: 6, size: 0.042 * hs * (cfg.teeth || 1), dir: -1, mat: teethMat, xAt: () => 0.09 * hs });
+    addTeeth(jaw, { z0: 0.12 * hs * sn, z1: 0.5 * hs * sn, yTop: 0.025 * hs, yBot: 0.012 * hs, rows: 1, perRow: 5, size: 0.032 * hs * (cfg.teeth || 1), dir: 1, mat: teethMat, xAt: () => 0.075 * hs });
   }
   addEyes(head, 0.13 * hs, 0.085 * hs, 0.2 * hs, 0.045 * hs);
   if (cfg.crest === 'feathers') {
@@ -2412,7 +2442,7 @@ function buildTheropod(cfg) {
   } else if (cfg.crest === 'ridge') {
     const rm = colMat(kind, cfg.ridgeColor ?? dark);
     for (let i = 0; i < 3; i++) {
-      const rdg = addMesh(head, new THREE.CapsuleGeometry(0.035 * hs, 0.16 * hs, 2, 5), rm, 0, (0.17 - i * 0.02) * hs, (0.04 + i * 0.14) * hs);
+      const rdg = addMesh(head, capsuleGeo(0.16, 0.035 * hs), rm, 0, (0.17 - i * 0.02) * hs, (0.04 + i * 0.14) * hs);
       rdg.rotation.x = Math.PI / 2 - 0.12;
     }
     for (const s of [1, -1]) {
@@ -2437,6 +2467,51 @@ function buildTheropod(cfg) {
       const h = addMesh(head, new THREE.ConeGeometry(0.045 * hs, 0.2 * hs, 5), boneMat, s * 0.14 * hs, 0.196 * hs, 0.2 * hs);
       h.rotation.x = -0.6; h.rotation.z = -s * 0.3;
     }
+  } else if (cfg.crest === 'cerato') {
+    // 20261225a: 케라토사우루스 — 코 위 뚜렷한 뿔 + 눈 위 볏
+    const hMat = plainMat(cfg.hornColor ?? 0xe2d6ba, { roughness: 0.42 });
+    const nose = addMesh(head, new THREE.ConeGeometry(0.075 * hs, 0.36 * hs, 7), hMat, 0, 0.17 * hs, 0.56 * hs * sn);
+    nose.rotation.x = 0.34;
+    for (const s of [1, -1]) {
+      const r1 = addMesh(head, capsuleGeo(0.3 * hs, 0.045 * hs), hMat, s * 0.12 * hs, 0.21 * hs, 0.16 * hs);
+      r1.rotation.x = Math.PI / 2 + 0.18; r1.rotation.z = -s * 0.15;
+      const r2 = addMesh(head, new THREE.ConeGeometry(0.035 * hs, 0.16 * hs, 5), hMat, s * 0.13 * hs, 0.25 * hs, 0.05 * hs);
+      r2.rotation.x = -0.9;
+    }
+  } else if (cfg.crest === 'quills') {
+    // 20261225a: 인도랩터·스콜피오스 렉스 — 뒤통수 깃털 가시
+    const qMat = plainMat(cfg.quillColor ?? 0x2a2420, { roughness: 0.6 });
+    const qMat2 = plainMat(cfg.crestColor ?? 0xd0a23c, { roughness: 0.6 });
+    for (let i = 0; i < 6; i++) {
+      const q = addMesh(head, new THREE.ConeGeometry(0.03 * hs, (0.46 - i * 0.03) * hs, 5), i % 2 ? qMat2 : qMat, (i % 2 ? 0.06 : -0.06) * hs, 0.2 * hs, (0.06 - i * 0.05) * hs);
+      q.rotation.x = -1.15 - i * 0.06; q.rotation.z = (i % 2 ? -1 : 1) * 0.3;
+    }
+  } else if (cfg.crest === 'crown') {
+    // 20261225a: 스티기몰로크 — 돔 머리 뒤로 솟은 긴 뿔 왕관
+    const domeMat = plainMat(cfg.domeColor ?? 0x8a6a44, { roughness: 0.55 });
+    const dm = addMesh(head, unitSphereGeo(), domeMat, 0, 0.16 * hs, 0.02 * hs);
+    dm.scale.set(0.2 * hs, 0.15 * hs, 0.25 * hs);
+    for (let i = 0; i < 7; i++) {
+      const a = -1.2 + (i / 6) * 2.4;
+      const h = addMesh(head, new THREE.ConeGeometry(0.055 * hs, (0.58 + Math.cos(a) * 0.1) * hs, 6), boneMat, Math.sin(a) * 0.18 * hs, 0.2 * hs + Math.cos(a) * 0.03 * hs, -0.1 * hs);
+      h.rotation.x = -1.3; h.rotation.z = a * 0.75;
+    }
+    for (const s of [1, -1]) {
+      const b = addMesh(head, unitSphereGeo(), domeMat, s * 0.1 * hs, 0.22 * hs, 0.16 * hs);
+      b.scale.set(0.08 * hs, 0.06 * hs, 0.1 * hs);
+    }
+  } else if (cfg.crest === 'helmCrest') {
+    // 20261225a: 코리토사우루스 — 반원형 투구 모양 머리 볏
+    const cR = 0.34 * hs;
+    const shape = new THREE.Shape();
+    shape.moveTo(-cR * 1.05, 0);
+    shape.quadraticCurveTo(-cR * 0.9, cR * 0.95, -cR * 0.12, cR * 1.02);
+    shape.quadraticCurveTo(cR * 0.72, cR * 0.92, cR * 0.95, 0);
+    shape.lineTo(-cR * 1.05, 0);
+    const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.09 * hs, bevelEnabled: true, bevelThickness: 0.025 * hs, bevelSize: 0.03 * hs, bevelSegments: 2, curveSegments: 8 });
+    geo.translate(0, 0, -0.045 * hs);
+    const cm = addMesh(head, geo, texMat(cfg.crestColor ?? 0xc8582e, 'frill', { roughness: 0.65, side: THREE.DoubleSide }), 0, 0.11 * hs, 0.06 * hs);
+    cm.rotation.y = -Math.PI / 2;
   }
   // 앞발
   const arms = [];
@@ -2459,14 +2534,24 @@ function buildTheropod(cfg) {
     }
     arms.push({ sh, el });
   }
+  // 20261225a: 앞다리 깃털 (피로랩터 — 붉은 날개깃)
+  if (cfg.armFeathers) {
+    for (const a of arms) {
+      for (let i = 0; i < 4; i++) {
+        const f = addMesh(a.el, new THREE.ConeGeometry(0.035 * S, (0.3 + i * 0.07) * S, 5), fMat, (i % 2 ? 1 : -1) * 0.03 * S, -armLen * 0.35 - i * 0.05 * S, -0.06 * S - i * 0.02 * S);
+        f.rotation.x = -2.2; f.rotation.z = (i % 2 ? -1 : 1) * 0.25;
+      }
+    }
+  }
   // 다리
   const legColor = cfg.colors.leg || top;
-  const legL = buildLeg(body, { x: -0.27 * S * bulk, y: 0.96 * S, z: 0, upperLen: 0.42 * S, upperR: 0.16 * S * bulk, lowerLen: 0.48 * S, lowerR: 0.09 * S * bulk, footLen: 0.36 * S, footR: 0.075 * S * bulk, footH: 0.065 * S, kind, color: legColor, colorLower: top, footColor: top, side: -1, sickle: !!cfg.sickle });
-  const legR = buildLeg(body, { x: 0.27 * S * bulk, y: 0.96 * S, z: 0, upperLen: 0.42 * S, upperR: 0.16 * S * bulk, lowerLen: 0.48 * S, lowerR: 0.09 * S * bulk, footLen: 0.36 * S, footR: 0.075 * S * bulk, footH: 0.065 * S, kind, color: legColor, colorLower: top, footColor: top, side: 1, sickle: !!cfg.sickle });
+  const legL = buildLeg(body, { x: -0.27 * S * bulk, y: 0.96 * S, z: 0, upperLen: 0.42 * S, upperR: 0.16 * S * bulk, lowerLen: 0.48 * S, lowerR: 0.115 * S * bulk, footLen: 0.38 * S, footR: 0.095 * S * bulk, footH: 0.07 * S, kind, color: legColor, colorLower: top, footColor: top, clawColor: 0xf0e8d4, side: -1, sickle: !!cfg.sickle });
+  const legR = buildLeg(body, { x: 0.27 * S * bulk, y: 0.96 * S, z: 0, upperLen: 0.42 * S, upperR: 0.16 * S * bulk, lowerLen: 0.48 * S, lowerR: 0.115 * S * bulk, footLen: 0.38 * S, footR: 0.095 * S * bulk, footH: 0.07 * S, kind, color: legColor, colorLower: top, footColor: top, clawColor: 0xf0e8d4, side: 1, sickle: !!cfg.sickle });
 
   const rig = makeRig(g, {
     speciesId: cfg.id, radius: Math.max(0.45, 0.85 * S * (bulk * 0.5 + 0.5)), height: 1.75 * S,
-    seat: { x: 0, y: 1.33 * S * (bulk * 0.25 + 0.75), z: -0.08 * S }, kind: 'biped',
+    seat: cfg.seat || { x: 0, y: 1.33 * S * (bulk * 0.25 + 0.75), z: -0.08 * S }, kind: 'biped',
+    saddleHint: { halfW: 0.31 * S * bulk * (cfg.girth ?? 1), topY: 1.4 * S * bulk, bottomY: 0.68 * S * bulk },
   });
   const cadence = clamp(1.05 / Math.pow(S, 0.45), 0.5, 2.3);
   const bodyBase = 0;
@@ -2489,7 +2574,7 @@ function buildTheropod(cfg) {
     arms[1].sh.rotation.x = armBase + Math.sin(time * 1.8 + 1.1) * 0.08;
     let neckRX = -tilt + Math.sin(time * 1.4) * 0.05 + Math.sin(ph * 2) * 0.03 * gait;
     let headRX = (cfg.headTilt ?? tilt) + Math.sin(time * 1.1 + 0.6) * 0.04;
-    let jawOpen = 0.04 + Math.max(0, Math.sin(time * 0.7)) * 0.05;
+    let jawOpen = 0.15 + Math.max(0, Math.sin(time * 0.7)) * 0.05;
     let headRY = Math.sin(time * 0.6) * 0.16 * (1 - gait);
     let lunge = 0;
     if (rig.act.name === 'roar') {
@@ -2570,6 +2655,15 @@ function buildCeratopsian(cfg) {
       const x = Math.cos(a) * r, y = Math.sin(a) * r;
       if (i === 0) shape.moveTo(x, y); else shape.lineTo(x, y);
     }
+    if (cfg.frillHoles) {
+      // 20261225a: 시노케라톱스 — 프릴에 뚫린 두 구멍
+      for (const s of [1, -1]) {
+        const hole = new THREE.Path();
+        const hr = fR * 0.135;
+        hole.absellipse(s * fR * 0.4, fR * 0.32, hr, hr * 1.2, 0, Math.PI * 2, true, 0);
+        shape.holes.push(hole);
+      }
+    }
     const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.14 * hS, bevelEnabled: true, bevelThickness: 0.04 * hS, bevelSize: 0.05 * hS, bevelSegments: 2, curveSegments: 4 });
     geo.translate(0, 0, -0.07 * hS);
     addMesh(frill, geo, texMat(cfg.frillColor ?? 0xc2643a, 'frill', { roughness: 0.72, side: THREE.DoubleSide, emissive: 0x3a1206, emissiveIntensity: 0.15 }));
@@ -2592,6 +2686,27 @@ function buildCeratopsian(cfg) {
     for (const s of [1, -1]) {
       const b = addMesh(head, unitSphereGeo(), colMat(kind, cfg.colors.boss ?? dark), s * 0.3 * hS, 0.3 * hS, 0.42 * hS);
       b.scale.set(0.2 * hS, 0.16 * hS, 0.26 * hS);
+    }
+  }
+  // 20261225a: 나수토케라톱스 — 황소처럼 앞으로 굽어 뻗은 긴 두 뿔
+  if (cfg.bullHorns) {
+    const hornLen = (cfg.bullHorns === true ? 1.0 : cfg.bullHorns) * hS;
+    for (const s of [1, -1]) {
+      const hg = new THREE.Group();
+      hg.position.set(s * 0.3 * hS, 0.42 * hS, 0.4 * hS);
+      hg.rotation.x = 0.22; hg.rotation.z = -s * 0.38;
+      head.add(hg);
+      let cur = hg;
+      const nSeg = 5, segL = hornLen / nSeg;
+      for (let i = 0; i < nSeg; i++) {
+        const rr = Math.max(0.032 * hS, (0.15 - i * 0.028) * hS);
+        addMesh(cur, capsuleGeo(segL, rr), boneMat, 0, segL / 2, 0);
+        const nxt = new THREE.Group();
+        nxt.position.y = segL; nxt.rotation.x = 0.3;
+        cur.add(nxt); cur = nxt;
+      }
+      const tip = addMesh(cur, new THREE.ConeGeometry(0.038 * hS, 0.18 * hS, 6), boneMat, 0, 0.09 * hS, 0);
+      tip.rotation.x = 0.3;
     }
   }
   if (cfg.boss) {
@@ -2668,7 +2783,8 @@ function buildSauropod(cfg) {
     cur = nxt;
   }
   const hS = S * (cfg.head || 1);
-  const head = new THREE.Group(); head.position.set(0, 0, segLen + 0.32 * S); head.rotation.x = cfg.headTilt ?? 0.38; head.scale.setScalar(1.35); cur.add(head);
+  // 20261225a: 목 끝(마지막 목 관절 원점)에 머리를 바로 끼워 연결 — 기존엔 한 세그먼트만큼 떠 보였음
+  const head = new THREE.Group(); head.position.set(0, 0, 0.3 * S); head.rotation.x = cfg.headTilt ?? 0.38; head.scale.setScalar(1.35); cur.add(head);
   bodyMesh(head, [
     { z: -0.4 * hS, y: 0, rx: 0.28 * hS, ry: 0.3 * hS, top, belly },
     { z: 0, y: 0.04 * hS, rx: 0.36 * hS, ry: 0.38 * hS, top, belly },
@@ -3044,6 +3160,144 @@ function buildPteraVariant(cfg) {
   return rig;
 }
 
+/* ══════════════════════════════════════════════════════
+   20261225a: 디메트로돈 (거대한 등 돛을 세운 사족보행 단궁류)
+   ══════════════════════════════════════════════════════ */
+function buildDimetrodon() {
+  const S = 1.0;
+  const kind = 'stripes';
+  const top = rgb(126, 100, 68), belly = rgb(224, 208, 172), dark = rgb(86, 66, 44);
+  const g = new THREE.Group(); const body = new THREE.Group(); g.add(body);
+  const baseRings = [
+    [-1.45, 1.12, 0.26, 0.28], [-1.05, 1.18, 0.4, 0.46], [-0.45, 1.22, 0.5, 0.58],
+    [0.2, 1.22, 0.48, 0.56], [0.85, 1.2, 0.38, 0.44], [1.25, 1.18, 0.26, 0.3],
+  ];
+  bodyMesh(body, baseRings.map(([z, y, rx, ry], i) => ({ z: z * S, y: y * S, rx: rx * S, ry: ry * S, top: i === 2 || i === 3 ? dark : top, belly })), kind, 14);
+  const tail = tailChain(body, { x: 0, y: 1.14 * S, z: -1.35 * S, lens: [0.62, 0.58, 0.52, 0.46, 0.4, 0.34].map((v) => v * S), r0: 0.31 * S, r1: 0.04 * S, kind, top, belly });
+  // 거대한 등 돛 — 몸통 위로 솟은 반원형 판 + 양면 돛살
+  const z0 = -1.5 * S, z1 = 1.35 * S, baseY = 1.42 * S;
+  const sailH = (t) => 1.52 * S * Math.pow(Math.sin(Math.PI * clamp(t * 0.96 + 0.02, 0, 1)), 0.62) * (0.84 + 0.16 * Math.sin(t * Math.PI * 1.3 + 0.4));
+  const shape = new THREE.Shape();
+  const N = 36;
+  for (let i = 0; i <= N; i++) {
+    const t = i / N, z = lerp(z0, z1, t);
+    if (i === 0) shape.moveTo(z, baseY + sailH(t)); else shape.lineTo(z, baseY + sailH(t));
+  }
+  shape.lineTo(z1, baseY); shape.lineTo(z0, baseY); shape.lineTo(z0, baseY + sailH(0));
+  const sailGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.12 * S, bevelEnabled: true, bevelThickness: 0.025 * S, bevelSize: 0.025 * S, bevelSegments: 2, curveSegments: 4 });
+  sailGeo.translate(0, 0, -0.06 * S);
+  const sail = addMesh(body, sailGeo, texMat(0xb64e2c, 'frill', { roughness: 0.7, side: THREE.DoubleSide, emissive: 0x3a1206, emissiveIntensity: 0.22 }), 0, 0, 0);
+  sail.rotation.y = -Math.PI / 2;
+  const strutMat = plainMat(0x4f3620, { roughness: 0.6 });
+  for (let i = 0; i <= 9; i++) {
+    const t = 0.05 + (i / 9) * 0.9;
+    const z = lerp(z0, z1, t), h = sailH(t);
+    for (const s of [1, -1]) addMesh(body, capsuleGeo(h, 0.02 * S), strutMat, s * 0.085 * S, baseY + h / 2 - 0.02 * S, z);
+  }
+  // 네 다리 (옆으로 벌린 파충류 자세)
+  const lc = rgb(104, 82, 54);
+  const mkLeg = (x, z, rear) => buildLeg(body, { x: x * S, y: (rear ? 1.0 : 1.02) * S, z: z * S, upperLen: (rear ? 0.44 : 0.4) * S, upperR: 0.17 * S, lowerLen: (rear ? 0.38 : 0.36) * S, lowerR: 0.1 * S, footLen: 0.3 * S, footR: 0.09 * S, footH: 0.07 * S, kind, color: lc, colorLower: top, footColor: dark, clawColor: 0x2e241c, toes: 4 });
+  const legs = [mkLeg(-0.5, 0.84, false), mkLeg(0.5, 0.84, false), mkLeg(-0.54, -0.82, true), mkLeg(0.54, -0.82, true)];
+  legs[0].hip.rotation.z = -0.46; legs[1].hip.rotation.z = 0.46; legs[2].hip.rotation.z = -0.42; legs[3].hip.rotation.z = 0.42;
+  const neck = new THREE.Group(); neck.position.set(0, 1.3 * S, 1.12 * S); neck.rotation.x = -0.22; body.add(neck);
+  bodyMesh(neck, [{ z: -0.06 * S, y: 0, rx: 0.26 * S, ry: 0.27 * S, top, belly }, { z: 0.26 * S, y: 0.02 * S, rx: 0.23 * S, ry: 0.24 * S, top, belly }, { z: 0.46 * S, y: 0.03 * S, rx: 0.21 * S, ry: 0.22 * S, top, belly }], kind, 10);
+  const head = new THREE.Group(); head.position.set(0, 0.03 * S, 0.46 * S); head.rotation.x = 0.2; neck.add(head);
+  bodyMesh(head, [
+    { z: -0.14 * S, y: 0.02 * S, rx: 0.22 * S, ry: 0.24 * S, top, belly },
+    { z: 0.1 * S, y: 0.03 * S, rx: 0.24 * S, ry: 0.25 * S, top, belly },
+    { z: 0.36 * S, y: 0, rx: 0.19 * S, ry: 0.19 * S, top, belly },
+    { z: 0.58 * S, y: -0.02 * S, rx: 0.15 * S, ry: 0.14 * S, top, belly },
+    { z: 0.72 * S, y: -0.04 * S, rx: 0.09 * S, ry: 0.08 * S, top, belly },
+  ], kind, 12);
+  const jaw = new THREE.Group(); jaw.position.set(0, -0.12 * S, 0.08 * S); head.add(jaw);
+  bodyMesh(jaw, [{ z: 0, y: 0, rx: 0.18 * S, ry: 0.07 * S, top: belly, belly }, { z: 0.4 * S, y: -0.01 * S, rx: 0.13 * S, ry: 0.055 * S, top: belly, belly }, { z: 0.56 * S, y: -0.01 * S, rx: 0.075 * S, ry: 0.04 * S, top: belly, belly }], kind, 8);
+  const teethMat = plainMat(0xf0e6d0, { roughness: 0.4 });
+  addTeeth(head, { z0: 0.3 * S, z1: 0.66 * S, yTop: -0.05 * S, yBot: -0.07 * S, rows: 1, perRow: 5, size: 0.032 * S, dir: -1, mat: teethMat, xAt: () => 0.115 * S });
+  addTeeth(jaw, { z0: 0.18 * S, z1: 0.5 * S, yTop: 0.035 * S, yBot: 0.02 * S, rows: 1, perRow: 4, size: 0.026 * S, dir: 1, mat: teethMat, xAt: () => 0.09 * S });
+  addEyes(head, 0.19 * S, 0.08 * S, 0.2 * S, 0.045 * S);
+  const rig = makeRig(g, { speciesId: 'dimetrodon', radius: 1.7 * S, height: 3.2 * S, seat: { x: 0, y: 1.92 * S, z: -0.1 * S }, kind: 'quad' });
+  rig.update = (time, dt, gait, state = {}) => {
+    stepAct(rig, dt);
+    const ph = rig.phase; rig.phase += dt * (1.9 + gait * 6.6);
+    const s = Math.sin(ph), c = Math.cos(ph), amp = 0.46 * gait;
+    legs[0].hip.rotation.x = s * amp; legs[3].hip.rotation.x = s * amp; legs[1].hip.rotation.x = -s * amp; legs[2].hip.rotation.x = -s * amp;
+    legs[0].knee.rotation.x = Math.max(0, -c) * 0.46 * gait; legs[3].knee.rotation.x = Math.max(0, -c) * 0.46 * gait;
+    legs[1].knee.rotation.x = Math.max(0, c) * 0.46 * gait; legs[2].knee.rotation.x = Math.max(0, c) * 0.46 * gait;
+    body.position.y = Math.sin(ph * 2) * 0.045 * S * gait + Math.sin(time * 1.5) * 0.02 * S * (1 - gait);
+    body.rotation.z = Math.sin(ph) * 0.025 * gait; body.rotation.x = Math.sin(ph * 2) * 0.02 * gait;
+    tail.forEach((j, i) => { j.rotation.y = Math.sin(time * 1.5 - i * 0.55) * 0.12; });
+    let neckRX = -0.22 + Math.sin(time * 1.2) * 0.04, headRX = 0.2 + Math.sin(time * 1.0 + 0.4) * 0.04, jawOpen = 0.03 + Math.max(0, Math.sin(time * 0.6)) * 0.04;
+    if (rig.act.name === 'roar') { const e = bump(actP(rig)); neckRX = -0.22 - 0.42 * e; headRX = 0.2 - 0.25 * e; jawOpen = 0.03 + 0.55 * e; body.rotation.x = 0.02 - 0.1 * e; }
+    else if (rig.act.name === 'attack') { const p = actP(rig), e = bump(p); neckRX = -0.22 - 0.15 * e; headRX = 0.2 + 0.3 * e; jawOpen = 0.03 + 0.6 * Math.abs(Math.sin(p * Math.PI * 1.4)); body.position.z = 0.24 * S * e; }
+    else if (rig.act.name === 'eat') { const e = clamp(rig.act.t * 3, 0, 1); neckRX = -0.22 + 0.9 * e; headRX = 0.2 + 0.25 * e; jawOpen = 0.05 + Math.abs(Math.sin(time * 13)) * 0.25 * e; }
+    else body.position.z = 0;
+    neck.rotation.x = neckRX; head.rotation.x = headRX; jaw.rotation.x = jawOpen;
+    if (state.exhausted) { body.position.y = -0.5 * S; for (const l of legs) l.knee.rotation.x = 1.0; neck.rotation.x = 0.35; head.rotation.x = 0.15; jaw.rotation.x = 0.2; }
+  };
+  return rig;
+}
+
+/* ══════════════════════════════════════════════════════
+   20261225a: 리스트로사우루스 (짧고 뭉툭한 몸 + 두 엄니 단궁류)
+   ══════════════════════════════════════════════════════ */
+function buildLystro() {
+  const kind = 'rough';
+  const top = rgb(126, 118, 82), belly = rgb(226, 214, 178), dark = rgb(88, 82, 56);
+  const g = new THREE.Group(); const body = new THREE.Group(); g.add(body);
+  bodyMesh(body, [
+    { z: -0.72, y: 0.6, rx: 0.22, ry: 0.24, top, belly },
+    { z: -0.4, y: 0.64, rx: 0.4, ry: 0.4, top: dark, belly },
+    { z: 0.0, y: 0.66, rx: 0.47, ry: 0.44, top, belly },
+    { z: 0.38, y: 0.68, rx: 0.4, ry: 0.39, top: dark, belly },
+    { z: 0.64, y: 0.72, rx: 0.26, ry: 0.27, top, belly },
+  ], kind, 14);
+  const tail = tailChain(body, { x: 0, y: 0.6, z: -0.62, lens: [0.3, 0.26, 0.22, 0.16], r0: 0.2, r1: 0.04, kind, top, belly });
+  const lc = rgb(100, 92, 64);
+  const mkLeg = (x, z, rear) => buildLeg(body, { x, y: 0.5, z, upperLen: rear ? 0.26 : 0.24, upperR: 0.15, lowerLen: 0.22, lowerR: 0.115, footLen: 0.24, footR: 0.125, footH: 0.07, kind, color: lc, footColor: dark, clawColor: 0x2e241c, toes: 4 });
+  const legs = [mkLeg(-0.44, 0.32, false), mkLeg(0.44, 0.32, false), mkLeg(-0.42, -0.34, true), mkLeg(0.42, -0.34, true)];
+  legs[0].hip.rotation.z = -0.22; legs[1].hip.rotation.z = 0.22; legs[2].hip.rotation.z = -0.22; legs[3].hip.rotation.z = 0.22;
+  const neck = new THREE.Group(); neck.position.set(0, 0.84, 0.66); neck.rotation.x = -0.12; body.add(neck);
+  bodyMesh(neck, [{ z: -0.06, y: 0, rx: 0.23, ry: 0.23, top, belly }, { z: 0.26, y: 0.02, rx: 0.2, ry: 0.2, top, belly }], kind, 10);
+  const head = new THREE.Group(); head.position.set(0, 0.02, 0.28); head.rotation.x = 0.12; neck.add(head);
+  bodyMesh(head, [
+    { z: -0.14, y: 0.02, rx: 0.2, ry: 0.19, top, belly },
+    { z: 0.08, y: 0.03, rx: 0.24, ry: 0.21, top, belly },
+    { z: 0.28, y: -0.01, rx: 0.17, ry: 0.15, top, belly },
+    { z: 0.42, y: -0.05, rx: 0.1, ry: 0.09, top, belly },
+  ], kind, 12);
+  const beakMat = plainMat(0x4a3d2c, { roughness: 0.5 });
+  addMesh(head, new THREE.ConeGeometry(0.09, 0.16, 6), beakMat, 0, -0.05, 0.47).rotation.x = Math.PI / 2;
+  const jaw = new THREE.Group(); jaw.position.set(0, -0.12, 0.08); head.add(jaw);
+  bodyMesh(jaw, [{ z: 0, y: 0, rx: 0.17, ry: 0.06, top: belly, belly }, { z: 0.3, y: -0.01, rx: 0.1, ry: 0.05, top: belly, belly }], kind, 8);
+  // 두 엄니 — 위턱 양옆에서 아래로 뻗은 짧은 상아
+  const tuskMat = plainMat(0xe8dcc0, { roughness: 0.42 });
+  for (const s of [1, -1]) {
+    const tk = addMesh(head, new THREE.ConeGeometry(0.036, 0.22, 6), tuskMat, s * 0.12, -0.17, 0.34);
+    tk.rotation.x = Math.PI - 0.28; tk.rotation.z = s * 0.2;
+  }
+  addEyes(head, 0.17, 0.09, 0.18, 0.042);
+  const rig = makeRig(g, { speciesId: 'lystro', radius: 0.7, height: 1.1, seat: { x: 0, y: 0.95, z: -0.05 }, kind: 'quad' });
+  rig.update = (time, dt, gait, state = {}) => {
+    stepAct(rig, dt);
+    const ph = rig.phase; rig.phase += dt * (2.4 + gait * 8.0);
+    const s = Math.sin(ph), c = Math.cos(ph), amp = 0.52 * gait;
+    legs[0].hip.rotation.x = s * amp; legs[3].hip.rotation.x = s * amp; legs[1].hip.rotation.x = -s * amp; legs[2].hip.rotation.x = -s * amp;
+    legs[0].knee.rotation.x = Math.max(0, -c) * 0.5 * gait; legs[3].knee.rotation.x = Math.max(0, -c) * 0.5 * gait;
+    legs[1].knee.rotation.x = Math.max(0, c) * 0.5 * gait; legs[2].knee.rotation.x = Math.max(0, c) * 0.5 * gait;
+    body.position.y = Math.sin(ph * 2) * 0.04 * gait + Math.sin(time * 1.8) * 0.015 * (1 - gait);
+    body.rotation.z = Math.sin(ph) * 0.05 * gait; body.rotation.x = Math.sin(ph * 2) * 0.02 * gait;
+    tail.forEach((j, i) => { j.rotation.y = Math.sin(time * 1.8 - i * 0.6) * 0.14; });
+    let neckRX = -0.12 + Math.sin(time * 1.4) * 0.05, headRX = 0.12 + Math.sin(time * 1.1 + 0.4) * 0.04, jawOpen = 0.03 + Math.max(0, Math.sin(time * 0.7)) * 0.05;
+    if (rig.act.name === 'roar') { const e = bump(actP(rig)); neckRX = -0.12 - 0.35 * e; headRX = 0.12 - 0.2 * e; jawOpen = 0.03 + 0.45 * e; }
+    else if (rig.act.name === 'attack') { const p = actP(rig), e = bump(p); neckRX = -0.12 + 0.3 * e; headRX = 0.12 + 0.35 * e; body.rotation.x = 0.1 * e; body.position.z = 0.22 * e; }
+    else if (rig.act.name === 'eat') { const e = clamp(rig.act.t * 3, 0, 1); neckRX = -0.12 + 0.85 * e; headRX = 0.12 + 0.2 * e; jawOpen = 0.05 + Math.abs(Math.sin(time * 14)) * 0.25 * e; }
+    else body.position.z = 0;
+    neck.rotation.x = neckRX; head.rotation.x = headRX; jaw.rotation.x = jawOpen;
+    if (state.exhausted) { body.position.y = -0.34; for (const l of legs) l.knee.rotation.x = 1.0; neck.rotation.x = 0.35; jaw.rotation.x = 0.2; }
+  };
+  return rig;
+}
+
 const FAMILY_DEFS = {
   allosaurus: () => buildTheropod({ id: 'allosaurus', S: 1.9, bulk: 1.0, kind: 'stripes', colors: { top: rgb(140, 104, 72), belly: rgb(224, 208, 176), dark: rgb(104, 74, 50) }, neckTilt: 0.58, crest: 'ridge', armLen: 0.42, clawLen: 0.2, girth: 0.86 }),
   giganotosaurus: () => buildTheropod({ id: 'giganotosaurus', S: 2.85, bulk: 1.08, kind: 'mottle', colors: { top: rgb(118, 92, 86), belly: rgb(220, 208, 190), dark: rgb(84, 62, 62) }, neckTilt: 0.55, snout: 1.12, head: 0.92, crest: 'ridge', armLen: 0.34, clawLen: 0.2, girth: 0.8 }),
@@ -3066,6 +3320,23 @@ const FAMILY_DEFS = {
   argentino: () => buildSauropod({ id: 'argentino', S: 1.32, bulk: 1.38, kind: 'mottle', colors: { top: rgb(142, 130, 104), belly: rgb(226, 216, 190), dark: rgb(100, 90, 70), leg: rgb(112, 100, 80) }, neckSegs: 7, segLen: 1.08, neckTilt: -1.0, jointTilt: 0.1, tailSegs: 8, tailLen: 9.0, seat: { y: 5.4, z: 1.25 }, girth: 0.88 }),
   quetzal: () => buildPteraVariant({ id: 'quetzal', S: 1.75, wing: 1.35, kind: 'rough', colors: { top: rgb(172, 146, 112), belly: rgb(240, 230, 208), dark: rgb(128, 104, 78) }, neckLen: 2.1, neckTilt: 0.5, head: 0.82, beakLen: 1.75, crest: 'back', crestLen: 0.8, crestAngle: 0.95, crestColors: { top: rgb(206, 112, 70), belly: rgb(226, 152, 96) }, membrane: 0xd0a67a, flapSpd: 5.4 }),
   dimorpho: () => buildPteraVariant({ id: 'dimorpho', S: 0.58, wing: 1.0, kind: 'rough', colors: { top: rgb(96, 116, 132), belly: rgb(234, 232, 224), dark: rgb(66, 84, 100) }, neckLen: 0.7, neckTilt: 0.7, head: 1.45, beakLen: 0.82, beakColor: 0xe6d2a8, crest: 'small', crestColor: 0xd9642e, teeth: true, tailLen: 1.5, tailSegs: 4, tailVane: true, vaneColor: 0xd9642e, membrane: 0xbcae9c }),
+  // ── 20261225a: 쥬라기 공원·월드 영화 시리즈 신규 18종 ──────────
+  indominus: () => buildTheropod({ id: 'indominus', S: 3.05, bulk: 1.04, kind: 'stripes', colors: { top: rgb(226, 224, 216), belly: rgb(240, 238, 228), dark: rgb(158, 158, 152), leg: rgb(196, 194, 186) }, neckTilt: 0.56, snout: 1.08, head: 0.94, crest: 'ridge', ridgeColor: rgb(120, 120, 116), dorsalSpikes: 0.34, spikeColor: 0xcfccc2, armLen: 0.5, armBase: -0.95, clawLen: 0.42, clawColor: 0x4a4640, tailSegs: 6, girth: 0.84 }),
+  indoraptor: () => buildTheropod({ id: 'indoraptor', S: 1.62, bulk: 0.92, kind: 'stripes', colors: { top: rgb(34, 32, 32), belly: rgb(206, 180, 122), dark: rgb(202, 158, 44), leg: rgb(42, 40, 38) }, neckTilt: 0.58, snout: 1.1, head: 0.95, crest: 'quills', quillColor: 0x1e1c1c, crestColor: 0xd6a432, armLen: 0.44, clawLen: 0.26, sickle: true, tailSegs: 6, girth: 0.9 }),
+  scorpios: () => buildTheropod({ id: 'scorpios', S: 2.15, bulk: 1.0, kind: 'mottle', colors: { top: rgb(74, 58, 44), belly: rgb(192, 172, 142), dark: rgb(46, 36, 30) }, neckTilt: 0.56, snout: 1.02, head: 0.96, crest: 'quills', quillColor: 0x2d241c, crestColor: 0x8a6a3c, spineRidge: 0.55, tailQuills: true, stinger: true, armLen: 0.4, clawLen: 0.2, tailSegs: 7, girth: 0.86 }),
+  cerato: () => buildTheropod({ id: 'cerato', S: 2.0, bulk: 0.98, kind: 'stripes', colors: { top: rgb(146, 74, 54), belly: rgb(232, 212, 176), dark: rgb(98, 48, 36), leg: rgb(116, 58, 42) }, neckTilt: 0.56, snout: 1.08, head: 0.95, crest: 'cerato', hornColor: 0xe6d8b8, armLen: 0.32, clawLen: 0.16, tailSegs: 6, girth: 0.88 }),
+  pyroraptor: () => buildTheropod({ id: 'pyroraptor', S: 1.22, bulk: 0.95, kind: 'stripes', colors: { top: rgb(202, 66, 36), belly: rgb(240, 214, 176), dark: rgb(122, 30, 20) }, neckTilt: 0.6, crest: 'feathers', feathers: true, armFeathers: true, crestColor: 0xdc4a26, armLen: 0.38, clawLen: 0.2, sickle: true, tailSegs: 6 }),
+  atrociraptor: () => buildTheropod({ id: 'atrociraptor', S: 1.24, bulk: 1.02, kind: 'stripes', colors: { top: rgb(62, 54, 46), belly: rgb(212, 198, 170), dark: rgb(150, 132, 104), leg: rgb(74, 64, 54) }, neckTilt: 0.6, snout: 0.88, head: 1.06, crest: 'ridge', ridgeColor: rgb(124, 108, 86), armLen: 0.36, clawLen: 0.2, sickle: true, tailSegs: 6, girth: 1.02 }),
+  moros: () => buildTheropod({ id: 'moros', S: 0.72, bulk: 0.9, kind: 'stripes', colors: { top: rgb(148, 116, 78), belly: rgb(238, 224, 190), dark: rgb(96, 72, 46) }, neckTilt: 0.58, crest: 'feathers', feathers: true, crestColor: 0xc98a3e, armLen: 0.3, clawLen: 0.12, tailSegs: 6, stride: 0.78 }),
+  stygimoloch: () => buildTheropod({ id: 'stygimoloch', S: 1.28, bulk: 0.96, kind: 'mottle', colors: { top: rgb(168, 122, 66), belly: rgb(232, 214, 172), dark: rgb(116, 80, 42) }, neckTilt: 0.54, head: 1.02, crest: 'crown', domeColor: 0x8a6238, armLen: 0.3, clawLen: 0.14, tailSegs: 6, girth: 0.9 }),
+  corytho: () => buildTheropod({ id: 'corytho', S: 2.05, bulk: 1.14, kind: 'stripes', colors: { top: rgb(104, 126, 108), belly: rgb(232, 224, 200), dark: rgb(70, 92, 78) }, neckTilt: 0.5, neck: 1.25, neckSegs: 3, head: 0.72, beak: true, crest: 'helmCrest', crestColor: 0xc65a2e, armLen: 0.62, clawLen: 0.1, tailSegs: 6, girth: 0.82 }),
+  herrera: () => buildTheropod({ id: 'herrera', S: 1.7, bulk: 0.92, kind: 'stripes', colors: { top: rgb(134, 112, 86), belly: rgb(228, 214, 184), dark: rgb(88, 70, 52), leg: rgb(108, 88, 66) }, neckTilt: 0.58, snout: 1.06, head: 0.92, armLen: 0.4, clawLen: 0.22, sickle: true, tailSegs: 6, girth: 0.9 }),
+  metria: () => buildTheropod({ id: 'metria', S: 2.35, bulk: 1.02, kind: 'stripes', colors: { top: rgb(156, 108, 62), belly: rgb(236, 220, 186), dark: rgb(92, 62, 36), leg: rgb(124, 86, 50) }, neckTilt: 0.55, snout: 1.05, head: 0.94, crest: 'ridge', ridgeColor: rgb(92, 62, 36), spineRidge: 0.86, armLen: 0.36, clawLen: 0.2, tailSegs: 6, girth: 0.86 }),
+  sinoceratops: () => buildCeratopsian({ id: 'sinoceratops', S: 0.95, kind: 'rough', colors: { top: rgb(154, 124, 82), belly: rgb(228, 212, 172), dark: rgb(112, 88, 56) }, frill: 1.0, frillColor: 0xb65a3a, frillKnobs: 16, frillSpikes: 10, frillSpikeLen: 0.5, frillHoles: true, noseHorn: 0.62, browHorns: 0.3, girth: 0.88 }),
+  nasuto: () => buildCeratopsian({ id: 'nasuto', S: 0.9, kind: 'rough', colors: { top: rgb(164, 132, 84), belly: rgb(232, 216, 178), dark: rgb(118, 92, 56) }, frill: 0.96, frillColor: 0xc2703e, frillKnobs: 14, frillSpikes: 0, noseHorn: 0.3, browHorns: 0, bullHorns: 1.55, girth: 0.88 }),
+  microceratus: () => buildCeratopsian({ id: 'microceratus', S: 0.31, kind: 'rough', colors: { top: rgb(176, 150, 96), belly: rgb(240, 228, 196), dark: rgb(128, 104, 66) }, frill: 0.72, frillColor: 0xd08a52, frillKnobs: 10, frillSpikes: 0, noseHorn: 0.16, browHorns: 0, girth: 0.84 }),
+  mamenchi: () => buildSauropod({ id: 'mamenchi', S: 1.1, bulk: 1.06, kind: 'mottle', colors: { top: rgb(122, 128, 96), belly: rgb(224, 220, 192), dark: rgb(86, 94, 68), leg: rgb(100, 106, 78) }, neckSegs: 10, segLen: 1.3, neckTilt: -0.5, jointTilt: 0.08, headTilt: -0.12, tailSegs: 8, tailLen: 10.0, whip: true, head: 0.68, seat: { y: 5.6, z: 1.2 }, girth: 0.86 }),
+  dreadnoughtus: () => buildSauropod({ id: 'dreadnoughtus', S: 1.32, bulk: 1.44, kind: 'mottle', colors: { top: rgb(158, 140, 108), belly: rgb(232, 222, 196), dark: rgb(112, 98, 74), leg: rgb(126, 112, 86) }, neckSegs: 7, segLen: 1.05, neckTilt: -0.88, jointTilt: 0.1, tailSegs: 8, tailLen: 9.6, whip: true, seat: { y: 5.4, z: 1.25 }, girth: 0.84 }),
 };
 
 /* ── 빌더 맵 & 공개 API ─────────────────────────────── */
@@ -3085,6 +3356,8 @@ const BUILDERS = {
   plesio: buildPlesio,
   megalodon: buildMegalodon,
   archelon: buildArchelon,
+  dimetrodon: buildDimetrodon,
+  lystro: buildLystro,
   ...FAMILY_DEFS,
 };
 
@@ -3149,11 +3422,49 @@ function mergeRig(group) {
   for (const g of groups) mergeChildren(g);
 }
 
+// 20261225a: 안장·하네스 — 탑승/안장 착용 시 공룡 등에 가죽 안장과 배·꼬리 스트랩을 보여 준다 (기본 숨김)
+function attachSaddle(rig) {
+  const seat = rig.seat || { x: 0, y: rig.height * 0.62, z: 0 };
+  const hint = rig.saddleHint || { halfW: rig.radius * 0.55, topY: seat.y, bottomY: Math.max(0.3, seat.y - rig.height * 0.45) };
+  const k = clamp(rig.radius * 0.55, 0.34, 1.35);
+  const g = new THREE.Group();
+  g.name = 'saddle';
+  g.position.set(seat.x || 0, seat.y, seat.z || 0);
+  const leather = plainMat(0x8a5226, { roughness: 0.82 });
+  const dark = plainMat(0x4e2e14, { roughness: 0.86 });
+  const light = plainMat(0xc08a4a, { roughness: 0.72 });
+  const add = (geo, mat, x, y, z) => addMesh(g, geo, mat, x, y, z);
+  // 깔개 + 가죽 안장 시트 + 앞뒤 단단한 가방(폼멜·캔틀)
+  add(new THREE.BoxGeometry(0.8 * k, 0.07 * k, 1.05 * k), light, 0, -0.07 * k, 0);
+  add(new THREE.BoxGeometry(0.62 * k, 0.15 * k, 0.86 * k), leather, 0, 0.0, 0);
+  add(new THREE.BoxGeometry(0.5 * k, 0.17 * k, 0.16 * k), dark, 0, 0.1 * k, 0.42 * k);
+  add(new THREE.BoxGeometry(0.5 * k, 0.21 * k, 0.16 * k), dark, 0, 0.12 * k, -0.42 * k);
+  // 옆구리 스트랩 — 안장에서 몸 옆면을 타고 배 쪽으로 내려가는 가죽 끈 + 버클
+  const hw = hint.halfW + 0.035 * k;
+  const strapH = Math.max(0.3, hint.topY - hint.bottomY + 0.12);
+  const strapMidY = (hint.topY + hint.bottomY) * 0.5 - seat.y;
+  for (const s of [1, -1]) {
+    for (const zz of [0.2 * k, -0.26 * k]) {
+      add(new THREE.BoxGeometry(0.07 * k, strapH, 0.15 * k), dark, s * hw, strapMidY, zz);
+      add(new THREE.BoxGeometry(0.12 * k, 0.1 * k, 0.13 * k), light, s * hw, strapMidY + 0.05 * k, zz);
+    }
+  }
+  // 꼬리 스트랩 — 안장 뒤쪽에서 꼬리 뿌리를 감는 끈
+  const tailZ = -Math.max(0.62 * k, 0.5);
+  add(new THREE.BoxGeometry(0.52 * k, 0.1 * k, 0.14 * k), dark, 0, -0.2 * k, tailZ);
+  for (const s of [1, -1]) add(new THREE.BoxGeometry(0.07 * k, 0.42 * k, 0.14 * k), dark, s * 0.26 * k, -0.4 * k, tailZ);
+  g.visible = false;
+  rig.group.add(g);
+  rig.saddle = g;
+  return g;
+}
+
 export function buildDino(id) {
   const b = BUILDERS[id];
   if (!b) throw new Error('unknown dino: ' + id);
   const rig = b();
   rig.group.rotation.order = 'YXZ';
+  try { attachSaddle(rig); } catch (err) { console.warn('saddle skip', id, err); }
   try { mergeRig(rig.group); } catch (err) { console.warn('merge skip', id, err); }
   return rig;
 }
