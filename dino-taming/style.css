@@ -260,6 +260,27 @@ button { font-family: inherit; color: inherit; }
 .craft-item button:disabled { opacity: 0.45; border-color: rgba(255, 255, 255, 0.2); background: rgba(255, 255, 255, 0.07); color: #ddd; }
 .craft-item.owned { border-color: rgba(255, 200, 110, 0.45); background: rgba(255, 190, 100, 0.09); }
 .craft-tip { padding: 2px 14px 14px; margin: 0; font-size: 11px; line-height: 1.5; color: rgba(255, 255, 255, 0.62); }
+/* ── 20261226e: 🔨 설치형 제작대 — 제작 패널 배너·잠금 행 ─────────── */
+.wb-banner {
+  position: sticky; top: -6px; z-index: 3;
+  margin: 6px 12px 8px; padding: 10px 12px; border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14); background: linear-gradient(180deg, #1b2a1c, #16231a);
+  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.38);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.wb-banner .wb-head { display: flex; flex-direction: column; gap: 2px; }
+.wb-banner .wb-head b { font-size: 13.5px; font-weight: 900; }
+.wb-banner .wb-head span { font-size: 11.5px; line-height: 1.4; color: rgba(255, 255, 255, 0.82); }
+.wb-banner.locked { border-color: rgba(255, 170, 100, 0.55); background: linear-gradient(180deg, #33261a, #2a1f15); }
+.wb-banner.locked .wb-head b { color: #ffd7a8; }
+.wb-banner.unlocked { border-color: rgba(140, 220, 130, 0.5); background: linear-gradient(180deg, #1c2c1a, #16241a); }
+.wb-banner.unlocked .wb-head b { color: #c8f2b8; }
+.wb-banner .wb-make { margin-bottom: 0; background: rgba(255, 210, 130, 0.12); border-color: rgba(255, 210, 130, 0.4); }
+.wb-banner .wb-go { border-color: rgba(255, 220, 140, 0.7); background: linear-gradient(180deg, #ffb257, #d9782a); color: #fff; }
+.craft-item.locked { border-style: dashed; opacity: 0.84; }
+.craft-item.locked .ci-cost { flex-wrap: wrap; }
+.craft-item .ci-cost i.lock { color: #ffb48a; font-style: normal; }
+.craft-item.wb-item { border-color: rgba(255, 200, 110, 0.38); }
 .ip-btn.red { border-color: rgba(255, 130, 110, 0.55); background: rgba(210, 70, 50, 0.22); color: #ffd8cf; }
 
 /* ── 액션 버튼 ──────────────────────────────── */

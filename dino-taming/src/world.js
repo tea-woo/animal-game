@@ -1,8 +1,8 @@
 // DINO TAMER — 선사시대 오픈 월드 (초원·정글·화산·사막·설원·해변/바다 바이옴)
 // 20261216b: 월드 반경 140m → 800m (1,600m × 1,600m, 면적 약 32배) 대확장
-import THREE from './three.js?v=20261226d';
-import { clamp, lerp, smoothstep, mulberry32, rgb, mixRgb, TAU } from './util.js?v=20261226d';
-import { groundTexture, skyTexture, cloudTexture, glowTexture } from './textures.js?v=20261226d';
+import THREE from './three.js?v=20261226e';
+import { clamp, lerp, smoothstep, mulberry32, rgb, mixRgb, TAU } from './util.js?v=20261226e';
+import { groundTexture, skyTexture, cloudTexture, glowTexture } from './textures.js?v=20261226e';
 
 export const WORLD = {
   radius: 800,          // 대륙 반경 — 지름 1,600m (기존 280m의 약 5.7배)
@@ -629,6 +629,65 @@ export function makeHybridEgg(color = 0x3a3540, glow = 0xb58cff) {
     const cr = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), glowM); cr.position.set(x, y, z); g.add(cr);
   }
   g.userData.hybridEgg = true;
+  return g;
+}
+
+// 20261226e: 바닥 설치형 3D 제작대 — 네모네모 블록풍 나무 작업대
+//   나무 상판(2겹 판자 테두리) · 다리 4개 + 가로 보강 · 하부 선반 · 망치 · 톱 · 판자 더미 · 못 상자 · 작은 톱니바퀴 장식
+//   모든 메쉬를 직접 레이캐스트해 어느 부위를 탭해도 잡히도록 group 전체에 workbenchModel 태그를 남긴다.
+export function makeWorkbench() {
+  const g = new THREE.Group();
+  g.name = 'workbench-model';
+  const wood = new THREE.MeshStandardMaterial({ color: 0x9a6a3a, roughness: 0.86, flatShading: true });
+  const woodL = new THREE.MeshStandardMaterial({ color: 0xc0905a, roughness: 0.8, flatShading: true });
+  const woodD = new THREE.MeshStandardMaterial({ color: 0x6a4523, roughness: 0.9, flatShading: true });
+  const iron = new THREE.MeshStandardMaterial({ color: 0xa2abb2, roughness: 0.42, metalness: 0.55, flatShading: true });
+  const ironD = new THREE.MeshStandardMaterial({ color: 0x5f6a72, roughness: 0.5, metalness: 0.45, flatShading: true });
+  const cloth = new THREE.MeshStandardMaterial({ color: 0xd6c39a, roughness: 0.92, flatShading: true });
+  const add = (parent, geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => {
+    const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); parent.add(m); return m;
+  };
+  // 상판 — 두꺼운 판자 + 앞뒤·좌우 테두리 판자
+  add(g, new THREE.BoxGeometry(2.2, 0.16, 1.15), wood, 0, 1.0, 0);
+  add(g, new THREE.BoxGeometry(2.32, 0.08, 0.16), woodL, 0, 1.1, 0.52);
+  add(g, new THREE.BoxGeometry(2.32, 0.08, 0.16), woodL, 0, 1.1, -0.52);
+  add(g, new THREE.BoxGeometry(0.16, 0.08, 0.9), woodL, -1.08, 1.1, 0);
+  add(g, new THREE.BoxGeometry(0.16, 0.08, 0.9), woodL, 1.08, 1.1, 0);
+  // 상판 위 판자결 홈 3줄
+  for (const z of [-0.28, 0, 0.28]) add(g, new THREE.BoxGeometry(1.86, 0.025, 0.06), woodD, 0, 1.092, z);
+  // 다리 4개 + 가로 보강대
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) add(g, new THREE.BoxGeometry(0.18, 0.94, 0.18), woodD, sx * 0.9, 0.47, sz * 0.42);
+  add(g, new THREE.BoxGeometry(1.86, 0.1, 0.12), woodD, 0, 0.22, 0.42);
+  add(g, new THREE.BoxGeometry(1.86, 0.1, 0.12), woodD, 0, 0.22, -0.42);
+  add(g, new THREE.BoxGeometry(0.12, 0.1, 0.9), woodD, 0.9, 0.22, 0);
+  add(g, new THREE.BoxGeometry(0.12, 0.1, 0.9), woodD, -0.9, 0.22, 0);
+  // 하부 선반 + 그 위 판자 더미
+  add(g, new THREE.BoxGeometry(1.72, 0.08, 0.86), wood, 0, 0.36, 0);
+  add(g, new THREE.BoxGeometry(1.1, 0.08, 0.26), woodL, -0.18, 0.44, 0.12);
+  add(g, new THREE.BoxGeometry(1.0, 0.08, 0.24), woodL, -0.1, 0.52, 0.1, 0, 0.14, 0);
+  add(g, new THREE.BoxGeometry(0.8, 0.08, 0.22), wood, 0.0, 0.6, 0.12, 0, -0.1, 0);
+  // 하부 선반 오른쪽: 못·나사 상자
+  add(g, new THREE.BoxGeometry(0.36, 0.26, 0.36), woodD, 0.58, 0.53, -0.14);
+  add(g, new THREE.BoxGeometry(0.4, 0.05, 0.4), woodL, 0.58, 0.68, -0.14);
+  add(g, new THREE.BoxGeometry(0.08, 0.16, 0.03), iron, 0.58, 0.56, 0.05);
+  // 상판 위 왼쪽: 작은 망치 (자루 + 머리) — 살짝 비스듬히
+  const hammer = new THREE.Group(); hammer.position.set(-0.58, 1.075, 0.06); hammer.rotation.y = 0.55; g.add(hammer);
+  add(hammer, new THREE.BoxGeometry(0.07, 0.07, 0.5), woodL, 0, 0.05, 0);
+  add(hammer, new THREE.BoxGeometry(0.2, 0.12, 0.1), iron, 0, 0.06, -0.22);
+  add(hammer, new THREE.BoxGeometry(0.07, 0.12, 0.1), ironD, 0.1, 0.06, -0.22);
+  // 상판 위 가운데: 톱 (손잡이 + 톱날 + 톱니)
+  const saw = new THREE.Group(); saw.position.set(0.08, 1.075, 0.18); saw.rotation.y = -0.35; g.add(saw);
+  add(saw, new THREE.BoxGeometry(0.26, 0.06, 0.16), woodD, -0.36, 0.05, 0);
+  add(saw, new THREE.BoxGeometry(0.74, 0.03, 0.14), iron, 0.16, 0.05, 0);
+  for (let i = 0; i < 7; i++) add(saw, new THREE.BoxGeometry(0.05, 0.035, 0.05), ironD, -0.12 + i * 0.1, 0.035, 0.085);
+  // 상판 위 오른쪽: 구멍 난 작업 천 + 작은 못 몇 개
+  add(g, new THREE.BoxGeometry(0.5, 0.02, 0.42), cloth, 0.72, 1.065, 0.14);
+  for (const [nx, nz] of [[0.6, 0.06], [0.72, 0.1], [0.84, 0.04]]) add(g, new THREE.BoxGeometry(0.04, 0.06, 0.04), iron, nx, 1.1, nz);
+  // 뒤쪽 판자 벽(도구 걸이) — 낮은 나무 판 + 못 줄
+  add(g, new THREE.BoxGeometry(2.0, 0.42, 0.09), wood, 0, 1.32, -0.5);
+  add(g, new THREE.BoxGeometry(2.06, 0.07, 0.13), woodL, 0, 1.55, -0.5);
+  for (let i = 0; i < 5; i++) add(g, new THREE.BoxGeometry(0.05, 0.05, 0.12), iron, -0.72 + i * 0.36, 1.36, -0.44);
+  g.userData.workbenchModel = true;
   return g;
 }
 

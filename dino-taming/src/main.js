@@ -1,17 +1,17 @@
 // DINO TAMER — 메인 게임 루프 (탐험·채집·길들이기·탑승·스킬·성격 AI·바이옴·해양)
-import THREE from './three.js?v=20261226d';
-import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261226d';
+import THREE from './three.js?v=20261226e';
+import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261226e';
 import {
   buildWorld, heightAt, biomeAt, WORLD, BIOMES, isDeepWater, riverDist, RIVER,
   makeCarrot, makeCabbage, makePumpkin, makeBerryBush, makeFernShoot, makeAvocado,
-  makePine, makeBroadleaf, makePalm, makeDeadTree, makeRock, makeDinoEggNest, makeHybridEgg,
-} from './world.js?v=20261226d';
-import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261226d';
-import { buildDino } from './dinomodels.js?v=20261226d';
-import { buildExplorer, installZoomGuards } from './player.js?v=20261226d';
-import { Sfx } from './audio.js?v=20261226d';
-import { heartTexture, glowTexture } from './textures.js?v=20261226d';
-import { Net, BROKERS, TOPIC_ROOT, makeRoomCode, sanitizeRoom, isValidRoom, sanitizeName, roomFromUrl, inviteLink, colorForId, PEER_COLORS, APP_VERSION, NAME_MAX } from './net.js?v=20261226d';
+  makePine, makeBroadleaf, makePalm, makeDeadTree, makeRock, makeDinoEggNest, makeHybridEgg, makeWorkbench,
+} from './world.js?v=20261226e';
+import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261226e';
+import { buildDino } from './dinomodels.js?v=20261226e';
+import { buildExplorer, installZoomGuards } from './player.js?v=20261226e';
+import { Sfx } from './audio.js?v=20261226e';
+import { heartTexture, glowTexture } from './textures.js?v=20261226e';
+import { Net, BROKERS, TOPIC_ROOT, makeRoomCode, sanitizeRoom, isValidRoom, sanitizeName, roomFromUrl, inviteLink, colorForId, PEER_COLORS, APP_VERSION, NAME_MAX } from './net.js?v=20261226e';
 
 /* ── 전역 상태 ───────────────────────────────────────── */
 let renderer, scene, camera, world, sfx, explorer;
@@ -20,7 +20,7 @@ const app = {
   biome: BIOMES.plains, biomeId: 'plains', biomeT: 0,
   camYaw: Math.PI, camPitch: 0.27, camFollowPause: 0, shake: 0,
   skillCd: {}, lastSkill: null, best: {}, partyPanelOpen: false, toastT: 0, debugInput: null,
-  craftOpen: false, craftTab: 'craft', craft: { saddle: 0, axe: 0, incubator: 0 }, hintT: 0,
+  craftOpen: false, craftTab: 'craft', craft: { saddle: 0, axe: 0, incubator: 0 }, hintT: 0, craftBenchId: null,
   // 20261218a: 매 게임 랜덤 스폰 지점 · 월드 자동 저장
   spawn: { x: 0, z: 0, zone: 'camp', biome: 'plains' }, saveT: 0, lastSaveAt: 0,
 };
@@ -115,6 +115,17 @@ function initCollision() {
     collStaticCount++;
   }
   return collStaticCount;
+}
+// 20261226e: 런타임에 추가된 충돌체(바닥 설치형 제작대)도 공간 해시 그리드에 바로 등록해 통과를 막는다
+function addColliderToGrid(c) {
+  if (!c || !(c.r > 0) || !isFinite(c.x) || !isFinite(c.z)) return false;
+  c.active = true;
+  const cx = Math.floor(c.x / COLL_CELL), cz = Math.floor(c.z / COLL_CELL);
+  const k = collKey(cx, cz);
+  let arr = collGrid.get(k);
+  if (!arr) { arr = []; collGrid.set(k, arr); }
+  if (!arr.includes(c)) arr.push(c);
+  return true;
 }
 function pushOutCircle(p, c, radius, cr) {
   const rr = (cr !== undefined ? cr : c.r) + radius;
@@ -770,18 +781,20 @@ const ITEMS = {
   axe: { name: '돌도끼', icon: '🪓', cat: 'tool', use: '채집·공격 최강 (나무·바위 +1 보너스, 공룡 약화)', recipe: { cost: { wood: 2, stone: 3 } }, once: true, tool: 2.8 },
   wood_spear: { name: '나무 창', icon: '🔱', cat: 'tool', use: '공룡 약화용 전투 무기', recipe: { cost: { wood: 3, fiber: 1 } }, tool: 1.6 },
   stone_spear: { name: '돌 창', icon: '🗡️', cat: 'tool', use: '공룡 약화·사냥 강화 창', recipe: { cost: { wood: 2, stone: 2, fiber: 1 } }, tool: 2.1 },
-  iron_axe: { name: '철 도끼', icon: '⛏️', cat: 'tool', use: '채집·공격 최상급 (나무·바위 +2 보너스)', recipe: { cost: { iron: 2, wood: 2 } }, once: true, tool: 3.6 },
-  iron_sword: { name: '철 검', icon: '⚔️', cat: 'tool', use: '공룡 약화 최강의 근접 무기', recipe: { cost: { iron: 3, bone: 1 } }, tool: 2.8 },
+  iron_axe: { name: '철 도끼', icon: '⛏️', cat: 'tool', bench: true, use: '채집·공격 최상급 (나무·바위 +2 보너스)', recipe: { cost: { iron: 2, wood: 2 } }, once: true, tool: 3.6 },
+  iron_sword: { name: '철 검', icon: '⚔️', cat: 'tool', bench: true, use: '공룡 약화 최강의 근접 무기', recipe: { cost: { iron: 3, bone: 1 } }, tool: 2.8 },
   dart: { name: '마취 다트', icon: '🎯', cat: 'tool', use: '들고 공룡을 탭하면 오래 기절시켜 약화 (1회 소모)', recipe: { cost: { feather: 1, flint: 1, fiber: 1 } }, consumable: true },
   torch: { name: '횃불', icon: '🔥', cat: 'tool', use: '공룡을 불로 약하게 타격', recipe: { cost: { wood: 1, fiber: 1, flint: 1 } }, tool: 0.9 },
   rope: { name: '로프', icon: '🪢', cat: 'tool', use: '길들인 공룡을 탭하면 곁으로 부르기', recipe: { cost: { fiber: 3 } } },
   rod: { name: '낚싯대', icon: '🎣', cat: 'tool', use: '물가에서 생선을 낚아 채집 (제작 재료)', recipe: { cost: { wood: 2, fiber: 2 } } },
   // 20261226b: 유전자 공학 — 빈 주사기로 공룡을 탭하면 그 공룡의 혈청 주사기로 변한다 (빈 주사기 1개 소모)
-  syringe: { name: '빈 주사기', icon: '💉', cat: 'tool', use: '들고 일반 공룡을 탭해 혈청 주사기로 채취 — 🦖 티렉스 · 랩터 (야생·길들인 동료 모두, 하이브리드 공룡은 불가)', recipe: { cost: { wood: 2, iron: 1, flint: 1 } } },
+  syringe: { name: '빈 주사기', icon: '💉', cat: 'tool', bench: true, use: '들고 일반 공룡을 탭해 혈청 주사기로 채취 — 🦖 티렉스 · 랩터 (야생·길들인 동료 모두, 하이브리드 공룡은 불가)', recipe: { cost: { wood: 2, iron: 1, flint: 1 } } },
   // 안장·특수 (4)
-  saddle: { name: '안장', icon: '🐴', cat: 'special', use: '길들인 공룡에게 장착 → 탑승', recipe: { cost: { wood: 3, stone: 2 } } },
-  pro_saddle: { name: '고급 강철 안장', icon: '🏇', cat: 'special', use: '튼튼한 강철 안장 — 소지 중 탑승 데미지 20% 감소', recipe: { cost: { iron: 3, hide: 2 } } },
-  scanner: { name: '쥬라기 스캐너', icon: '📡', cat: 'special', use: '들고 공룡을 탭해 상태·약화·길들이기를 스캔', recipe: { cost: { crystal: 1, iron: 1, feather: 1 } } },
+  // 20261226e: 🔨 제작대 — 휴대 메뉴에서 누구나 만들 수 있고, 땅에 설치해 탭하거나 7m 안에서 🔨를 열면 고급 레시피가 열린다
+  workbench: { name: '제작대', icon: '🔨', cat: 'special', use: '들고 땅을 탭해 설치 — 탭하거나 7m 안에서 🔨 제작을 열면 모든 고급 레시피가 열려!', recipe: { cost: { wood: 3, stone: 2 } } },
+  saddle: { name: '안장', icon: '🐴', cat: 'special', bench: true, use: '길들인 공룡에게 장착 → 탑승', recipe: { cost: { wood: 3, stone: 2 } } },
+  pro_saddle: { name: '고급 강철 안장', icon: '🏇', cat: 'special', bench: true, use: '튼튼한 강철 안장 — 소지 중 탑승 데미지 20% 감소', recipe: { cost: { iron: 3, hide: 2 } } },
+  scanner: { name: '쥬라기 스캐너', icon: '📡', cat: 'special', bench: true, use: '들고 공룡을 탭해 상태·약화·길들이기를 스캔', recipe: { cost: { crystal: 1, iron: 1, feather: 1 } } },
   campfire: { name: '모닥불', icon: '🏕️', cat: 'special', use: '사용하면 체력 30 회복', recipe: { cost: { wood: 2, flint: 1 } }, consume: 'heal' },
   // 20261226c: 혈청 주사기 — 제작 불가! 💉 빈 주사기를 들고 일반 공룡을 탭하면 그 공룡 이름의 고유 혈청(serum_<종>)을 얻는다
   //   아래 ITEMS 정의 직후에 비-하이브리드 51종 전체의 혈청이 자동 등록된다 (하이브리드 3종·serum_indo·serum_dino 없음)
@@ -790,21 +803,21 @@ const ITEMS = {
   egg_indominus: { name: '인도미누스 알', icon: '🥚', cat: 'special', use: '들고 땅을 탭해 설치 — 30분 뒤 인도미누스 렉스로 부화!' },
   egg_indoraptor: { name: '인도랩터 알', icon: '🥚', cat: 'special', use: '들고 땅을 탭해 설치 — 30분 뒤 인도랩터로 부화!' },
   egg_scorpios: { name: '스콜피오스 알', icon: '🥚', cat: 'special', use: '들고 땅을 탭해 설치 — 30분 뒤 스콜피오스 렉스로 부화!' },
-  incubator: { name: '인큐베이터', icon: '🥚', cat: 'special', once: true, use: '🧬 인큐베이터 탭에서 🥚 공룡알 + 🧪 혈청으로 하이브리드 알을 배양 (60초)', recipe: { cost: { iron: 3, crystal: 1, amber: 1, wood: 3, stone: 2 } } },
+  incubator: { name: '인큐베이터', icon: '🥚', cat: 'special', once: true, bench: true, use: '🧬 인큐베이터 탭에서 🥚 공룡알 + 🧪 혈청으로 하이브리드 알을 배양 (60초)', recipe: { cost: { iron: 3, crystal: 1, amber: 1, wood: 3, stone: 2 } } },
   // 방어구 (9)
-  leather_helm: { name: '가죽 투구', icon: '🪖', cat: 'armor', slot: 'helm', defense: 2, use: '방어력 +2', recipe: { cost: { hide: 2, fiber: 1 } } },
-  bone_helm: { name: '뼈 투구', icon: '💀', cat: 'armor', slot: 'helm', defense: 4, use: '방어력 +4', recipe: { cost: { bone: 2, hide: 1 } } },
-  iron_helm: { name: '철 투구', icon: '⛑️', cat: 'armor', slot: 'helm', defense: 6, use: '방어력 +6', recipe: { cost: { iron: 2, hide: 1 } } },
-  leather_armor: { name: '가죽 갑옷', icon: '🦺', cat: 'armor', slot: 'chest', defense: 4, use: '방어력 +4', recipe: { cost: { hide: 3, fiber: 2 } } },
-  bone_armor: { name: '뼈 갑옷', icon: '🦴', cat: 'armor', slot: 'chest', defense: 7, use: '방어력 +7', recipe: { cost: { bone: 3, hide: 2 } } },
-  iron_armor: { name: '철 갑옷', icon: '🛡️', cat: 'armor', slot: 'chest', defense: 12, use: '방어력 +12', recipe: { cost: { iron: 4, hide: 2 } } },
-  obsidian_armor: { name: '흑요석 갑옷', icon: '⬛', cat: 'armor', slot: 'chest', defense: 18, use: '방어력 +18', recipe: { cost: { obsidian: 3, iron: 2 } } },
-  leather_boots: { name: '가죽 부츠', icon: '🥾', cat: 'armor', slot: 'boots', defense: 2, use: '방어력 +2', recipe: { cost: { hide: 2, fiber: 1 } } },
-  iron_boots: { name: '철 부츠', icon: '⛸️', cat: 'armor', slot: 'boots', defense: 5, use: '방어력 +5', recipe: { cost: { iron: 2, hide: 1 } } },
+  leather_helm: { name: '가죽 투구', icon: '🪖', cat: 'armor', slot: 'helm', defense: 2, bench: true, use: '방어력 +2', recipe: { cost: { hide: 2, fiber: 1 } } },
+  bone_helm: { name: '뼈 투구', icon: '💀', cat: 'armor', slot: 'helm', defense: 4, bench: true, use: '방어력 +4', recipe: { cost: { bone: 2, hide: 1 } } },
+  iron_helm: { name: '철 투구', icon: '⛑️', cat: 'armor', slot: 'helm', defense: 6, bench: true, use: '방어력 +6', recipe: { cost: { iron: 2, hide: 1 } } },
+  leather_armor: { name: '가죽 갑옷', icon: '🦺', cat: 'armor', slot: 'chest', defense: 4, bench: true, use: '방어력 +4', recipe: { cost: { hide: 3, fiber: 2 } } },
+  bone_armor: { name: '뼈 갑옷', icon: '🦴', cat: 'armor', slot: 'chest', defense: 7, bench: true, use: '방어력 +7', recipe: { cost: { bone: 3, hide: 2 } } },
+  iron_armor: { name: '철 갑옷', icon: '🛡️', cat: 'armor', slot: 'chest', defense: 12, bench: true, use: '방어력 +12', recipe: { cost: { iron: 4, hide: 2 } } },
+  obsidian_armor: { name: '흑요석 갑옷', icon: '⬛', cat: 'armor', slot: 'chest', defense: 18, bench: true, use: '방어력 +18', recipe: { cost: { obsidian: 3, iron: 2 } } },
+  leather_boots: { name: '가죽 부츠', icon: '🥾', cat: 'armor', slot: 'boots', defense: 2, bench: true, use: '방어력 +2', recipe: { cost: { hide: 2, fiber: 1 } } },
+  iron_boots: { name: '철 부츠', icon: '⛸️', cat: 'armor', slot: 'boots', defense: 5, bench: true, use: '방어력 +5', recipe: { cost: { iron: 2, hide: 1 } } },
   // 배낭 (3)
-  small_pack: { name: '작은 가죽 배낭', icon: '🎒', cat: 'pack', pack: 20, use: '가방 한도 +20', recipe: { cost: { hide: 2, fiber: 2 } } },
-  explorer_pack: { name: '탐험가 배낭', icon: '🧳', cat: 'pack', pack: 40, use: '가방 한도 +40', recipe: { cost: { hide: 3, fiber: 3, iron: 1 } } },
-  mega_pack: { name: '쥬라기 대형 배낭', icon: '🎒', cat: 'pack', pack: 80, use: '가방 한도 +80', recipe: { cost: { hide: 4, iron: 2, crystal: 1 } } },
+  small_pack: { name: '작은 가죽 배낭', icon: '🎒', cat: 'pack', pack: 20, bench: true, use: '가방 한도 +20', recipe: { cost: { hide: 2, fiber: 2 } } },
+  explorer_pack: { name: '탐험가 배낭', icon: '🧳', cat: 'pack', pack: 40, bench: true, use: '가방 한도 +40', recipe: { cost: { hide: 3, fiber: 3, iron: 1 } } },
+  mega_pack: { name: '쥬라기 대형 배낭', icon: '🎒', cat: 'pack', pack: 80, bench: true, use: '가방 한도 +80', recipe: { cost: { hide: 4, iron: 2, crystal: 1 } } },
 };
 /* ── 20261226c: 고유 혈청 51종 자동 등록 — 모든 비-하이브리드 공룡은 자기 이름의 혈청을 가진다 ──
    serum_<종> / "${sp.name} 혈청" · 예외: rex→serum_rex '티렉스 혈청', raptor→serum_raptor '랩터 혈청', carnotaurus→serum_carno '카르노타우루스 혈청'
@@ -837,7 +850,7 @@ const CAT_LABEL = { res: '🪨 자원·소재', food: '🍖 먹이·약', tool: 
 const CAT_ORDER = ['res', 'food', 'tool', 'armor', 'pack', 'special'];
 const BASE_BAG = 30;
 const RES_NAME = { wood: '🪵 목재', stone: '🪨 돌', plant: '🥬 채소', meat: '🥩 고기', fish: '🐟 생선', hide: '🟫 가죽', bone: '🦴 뼈', fiber: '🧵 섬유', flint: '🔺 부싯돌', iron: '⚙️ 철광석', crystal: '💎 크리스탈', amber: '🟠 호박석', obsidian: '⬛ 흑요석', feather: '🪶 깃털', claw: '🦷 이빨·발톱' };
-const RECIPES = Object.entries(ITEMS).filter(([, it]) => it.recipe).map(([id, it]) => ({ id, icon: it.icon, name: it.name, desc: it.use, cost: it.recipe.cost, once: !!it.once, cat: it.cat }));
+const RECIPES = Object.entries(ITEMS).filter(([, it]) => it.recipe).map(([id, it]) => ({ id, icon: it.icon, name: it.name, desc: it.use, cost: it.recipe.cost, once: !!it.once, cat: it.cat, bench: !!it.bench }));
 function invCount(id) { if (id === 'saddle') return app.craft.saddle || 0; if (id === 'axe') return app.craft.axe || 0; if (id === 'incubator') return app.craft.incubator || 0; return player.inv[id] || 0; }
 function bagCap() { const p = player.equip && player.equip.pack; return BASE_BAG + (p && ITEMS[p] && ITEMS[p].pack ? ITEMS[p].pack : 0); }
 function bagUsed() { let n = 0; for (const k of Object.keys(player.inv)) n += Math.max(0, player.inv[k] || 0); return n; }
@@ -850,10 +863,118 @@ function addInv(id, n = 1, silent = false) {
   if (had <= 0) hotbarAutoAdd(id); // 20261226a: 처음 얻은 들 수 있는 아이템은 핫바 빈 자리로 자동으로
   return true;
 }
+/* ── 20261226e: 🔨 설치형 제작대(bench) — 고급 레시피 해금 규칙 ─────────────────
+   · 휴대 제작(상단 🔨 버튼): 제작대·돌도끼·기본 먹이·기본 회복약 등 생존 기초템은 언제든 가능
+   · 고급 장비류(bench: true): 설치된 제작대를 탭(제작대 모드)하거나 제작대 7m 이내에서 🔨를 열어야 해금 */
+const WORKBENCH_RANGE = 7;      // 제작대 7m 이내에서 🔨를 열면 모든 고급 레시피 해금
+const WORKBENCH_TAP_REACH = 9;  // 설치된 제작대를 탭할 수 있는 거리
+const WORKBENCH_COLL_R = 1.25;  // 설치된 3D 제작대의 원-원 충돌 반지름
+const PLACE_BENCH_DIST = 2.8;   // 플레이어 앞 약 2.6~3.0m 지점에 설치 (설치한 사람도 끼이지 않게)
+const BENCH_LOCK_MSG = '🔨 제작대를 설치하고 탭하거나 가까이 가야 만들 수 있어!';
+const placedWorkbenches = [];
+function workbenchNearest(maxDist = Infinity) {
+  let best = null, bd = maxDist;
+  for (const wb of placedWorkbenches) {
+    const d = Math.hypot(wb.x - player.pos.x, wb.z - player.pos.z);
+    if (d <= bd) { bd = d; best = wb; }
+  }
+  return best;
+}
+function benchState() {
+  if (app.craftBenchId != null) {
+    const wb = placedWorkbenches.find((w) => w.uid === app.craftBenchId);
+    if (wb) return { unlocked: true, via: 'tap', wb };
+    app.craftBenchId = null;
+  }
+  const near = workbenchNearest(WORKBENCH_RANGE);
+  if (near) return { unlocked: true, via: 'near', wb: near };
+  return { unlocked: false, via: null, wb: null };
+}
+function benchUnlocked() { return benchState().unlocked; }
+function addPlacedWorkbench(x, z, opts = {}) {
+  if (!isFinite(x) || !isFinite(z)) return null;
+  const y = heightAt(x, z);
+  const mesh = makeWorkbench();
+  const uid = app.uid++;
+  mesh.position.set(x, y, z);
+  mesh.rotation.y = isFinite(opts.rot) ? opts.rot : 0;
+  mesh.traverse((o) => { o.userData.workbenchId = uid; });
+  mesh.userData.workbenchId = uid;
+  scene.add(mesh);
+  const collider = { x, z, r: WORKBENCH_COLL_R, kind: 'workbench', active: true, workbench: true, wbUid: uid };
+  if (world && world.colliders) world.colliders.push(collider);
+  addColliderToGrid(collider);
+  const wb = {
+    uid, x, z, y, mesh, group: mesh, collider, pos: new THREE.Vector3(x, y, z),
+    by: opts.by || '', remote: !!opts.remote, at: isFinite(opts.at) ? opts.at : Date.now(),
+  };
+  placedWorkbenches.push(wb);
+  return wb;
+}
+function clearPlacedWorkbenches() {
+  for (const wb of placedWorkbenches) {
+    if (wb.mesh) scene.remove(wb.mesh);
+    if (wb.collider) {
+      wb.collider.active = false;
+      if (world && world.colliders) { const i = world.colliders.indexOf(wb.collider); if (i >= 0) world.colliders.splice(i, 1); }
+    }
+  }
+  placedWorkbenches.length = 0;
+  app.craftBenchId = null;
+}
+function workbenchSpotFree(x, z) {
+  if (!isFinite(x) || !isFinite(z)) return false;
+  if (heightAt(x, z) < WORLD.waterY + 0.25) return false;
+  if (Math.hypot(x, z) > WORLD.playRadius - 2) return false;
+  if (!isFreeSpot(x, z, WORKBENCH_COLL_R + 0.15)) return false; // 나무·바위·다른 제작대·채집 노드와 겹치지 않게
+  if (placedEggs.some((pg) => Math.hypot(pg.x - x, pg.z - z) < 2.4)) return false;
+  if (Math.hypot(player.pos.x - x, player.pos.z - z) < WORKBENCH_COLL_R + walkCollR + 0.25) return false; // 설치한 사람이 끼지 않게
+  return true;
+}
+function placeHeldWorkbenchAt(x, z, opts = {}) {
+  if ((player.inv.workbench || 0) <= 0) return null;
+  if (!isFinite(opts.rot)) opts = { ...opts, rot: Math.atan2(player.pos.x - x, player.pos.z - z) };
+  const wb = addPlacedWorkbench(x, z, { ...opts, by: opts.by || (net ? net.name : '') });
+  if (!wb) return null;
+  player.inv.workbench--;
+  spawnRing(wb.x, wb.y + 0.3, wb.z, 0xffd27a, 4.2, 0.6);
+  spawnFloat(wb.x, wb.y + 2.2, wb.z, '🔨 제작대 설치!', 'info');
+  toast('🔨 제작대 설치! 탭하거나 7m 안에서 🔨 제작을 열면 모든 고급 레시피가 열려요', 3.0);
+  sfx.bond();
+  updateInvHUD(); if (app.craftOpen) renderCraft();
+  saveWorld('place-workbench');
+  if (net && net.room && !opts.remote) net.sendWorkbenchPlaced(wb.x, wb.z);
+  return wb;
+}
+// 제작대를 손에 들고 빈 땅을 탭하면 플레이어 앞 2.8m의 안전한 지면에 설치 (설치한 사람이 충돌체에 끼지 않는 거리)
+function tryPlaceHeldWorkbenchAt(cx, cy) {
+  if (player.heldItem !== 'workbench' || (player.inv.workbench || 0) <= 0) return false;
+  const gp = groundPointFromScreen(cx, cy);
+  if (!gp) { toast('🔨 제작대를 놓을 땅을 찾지 못했어요', 1.8); sfx.deny(); return false; }
+  let dx = gp.x - player.pos.x, dz = gp.z - player.pos.z;
+  let d = Math.hypot(dx, dz);
+  if (d < 0.6) { dx = Math.sin(player.yaw); dz = Math.cos(player.yaw); d = 1; }
+  const baseAng = Math.atan2(dx / d, dz / d);
+  // 탭한 방향을 우선으로 ±15°·±30°·±45°·±60°로 살짝 틀어 보며 빈 지면을 찾는다
+  const tries = [0, 0.26, -0.26, 0.52, -0.52, 0.78, -0.78, 1.05, -1.05];
+  for (const off of tries) {
+    const a = baseAng + off;
+    const r = PLACE_BENCH_DIST * (Math.abs(off) > 0.6 ? 0.95 : 1);
+    const tx = player.pos.x + Math.sin(a) * r, tz = player.pos.z + Math.cos(a) * r;
+    if (!workbenchSpotFree(tx, tz)) continue;
+    player.yaw = a;
+    return !!placeHeldWorkbenchAt(tx, tz, { rot: a + Math.PI / 2 });
+  }
+  if (heightAt(gp.x, gp.z) < WORLD.waterY + 0.25) toast('🔨 물속에는 제작대를 설치할 수 없어요! 땅을 탭해 주세요', 2.2);
+  else toast('🔨 여기엔 제작대를 설치할 공간이 없어요! 살짝 다른 곳을 탭해 보세요', 2.2);
+  sfx.deny();
+  return false;
+}
 function canCraft(r) { return Object.entries(r.cost).every(([k, v]) => invCount(k) >= v); }
 function craftItem(id) {
   const r = RECIPES.find((x) => x.id === id);
   if (!r) return false;
+  if (r.bench && !benchUnlocked()) { toast(BENCH_LOCK_MSG, 2.4); sfx.deny(); return false; }
   if (r.once && app.craft[id] > 0) { toast(`${r.icon} ${r.name}은(는) 이미 가지고 있어요`, 1.8); sfx.deny(); return false; }
   if (!canCraft(r)) { toast('재료가 부족해요! 🪨 돌을 들고 🌳 나무·🪨 바위를 캐 보세요', 2.4); sfx.deny(); return false; }
   for (const [k, v] of Object.entries(r.cost)) { if (k === 'saddle') app.craft.saddle -= v; else if (k === 'axe') app.craft.axe = 0; else player.inv[k] = (player.inv[k] || 0) - v; }
@@ -867,8 +988,10 @@ function craftItem(id) {
   saveWorld('craft');
   return true;
 }
-function openCraft(tab) {
+function openCraft(tab, opts = {}) {
   app.craftOpen = true;
+  // 20261226e: 설치된 제작대를 탭해 열면 제작대 모드(그 제작대 전용 해금). 상단 🔨로 열면 null → 7m 이내 제작대 자동 인식
+  app.craftBenchId = opts.workbench ? opts.workbench.uid : null;
   if (tab) app.craftTab = tab;
   renderCraft();
   dom.craftPanel.classList.remove('hidden');
@@ -876,6 +999,7 @@ function openCraft(tab) {
 }
 function closeCraft() {
   app.craftOpen = false;
+  app.craftBenchId = null;
   dom.craftPanel.classList.add('hidden');
 }
 function costHtml(cost) {
@@ -892,18 +1016,37 @@ function renderCraft() {
   dom.craftList.classList.remove('hidden');
   if (dom.bagList) dom.bagList.classList.add('hidden');
   if (dom.incubatorList) dom.incubatorList.classList.add('hidden');
+  // 20261226e: 제작대 모드 / 근처 제작대 해금 상태를 맨 위 배너로 알린다
+  const bs = benchState();
+  const bsKey = `${bs.unlocked ? 1 : 0}|${bs.via || ''}|${player.inv.workbench || 0}|${player.inv.wood || 0}|${player.inv.stone || 0}|${app.craft.incubator || 0}`;
+  app.craftBenchKey = bsKey;
   let html = '';
+  if (bs.unlocked) {
+    const nearTxt = bs.via === 'tap' ? '제작대를 탭해 열었어!' : '근처 제작대(7m 이내)를 쓰는 중이야!';
+    html += `<div class="wb-banner unlocked" data-wb="unlocked"><div class="wb-head"><b>🔨 제작대 사용 중</b><span>${nearTxt} 모든 고급 레시피가 열렸어!</span></div></div>`;
+  } else {
+    // 막히지 않도록 제작대 만드는 버튼을 가장 위에 잘 보이게 둔다
+    const wr = RECIPES.find((r) => r.id === 'workbench');
+    const wOwned = wr.once && app.craft.workbench > 0;
+    const wHas = invCount('workbench');
+    const wBtn = `<button type="button" class="wb-go" data-craft="workbench" ${canCraft(wr) ? '' : 'disabled'}>🔨 만들기</button>`;
+    html += `<div class="wb-banner locked" data-wb="locked"><div class="wb-head"><b>🔒 고급 레시피는 제작대가 필요해</b><span>${BENCH_LOCK_MSG}</span></div>`
+      + `<div class="craft-item wb-make"><span class="ci-em">${wr.icon}</span><div class="ci-nm"><b>${wr.name} 만들기${wHas > 0 ? ` <b>×${wHas}</b>` : ''}</b><span>들고 땅을 탭해 설치 → 탭하거나 가까이 가면 모든 고급 레시피가 열려!</span><div class="ci-cost">${costHtml(wr.cost)}</div></div>${wBtn}</div></div>`;
+  }
   for (const cat of CAT_ORDER) {
-    const rows = RECIPES.filter((r) => r.cat === cat);
+    const rows = RECIPES.filter((r) => r.cat === cat && (bs.unlocked || r.id !== 'workbench'));
     if (!rows.length) continue;
     html += `<div class="craft-cat">${CAT_LABEL[cat]}</div>`;
     for (const r of rows) {
       const owned = r.once && app.craft[r.id] > 0;
       const has = invCount(r.id);
+      const locked = !!r.bench && !bs.unlocked;
       const btn = owned ? '<button type="button" disabled>보유 중</button>'
-        : `<button type="button" data-craft="${r.id}" ${canCraft(r) ? '' : 'disabled'}>만들기</button>`;
+        : locked ? '<button type="button" disabled data-locked="bench">🔒 제작대 필요</button>'
+          : `<button type="button" data-craft="${r.id}" ${canCraft(r) ? '' : 'disabled'}>만들기</button>`;
       const extra = has > 0 ? ` <b>×${has}</b>` : '';
-      html += `<div class="craft-item${owned ? ' owned' : ''}"><span class="ci-em">${r.icon}</span><div class="ci-nm"><b>${r.name}${extra}</b><span>${r.desc}</span><div class="ci-cost">${costHtml(r.cost)}</div></div>${btn}</div>`;
+      const lockRow = locked ? `<div class="ci-cost"><i class="lock">🔒 제작대를 설치하고 탭하거나 가까이 가야 만들 수 있어!</i></div>` : '';
+      html += `<div class="craft-item${owned ? ' owned' : ''}${locked ? ' locked' : ''}${r.id === 'workbench' ? ' wb-item' : ''}"><span class="ci-em">${r.icon}</span><div class="ci-nm"><b>${r.name}${extra}</b><span>${r.desc}</span><div class="ci-cost">${costHtml(r.cost)}</div>${lockRow}</div>${btn}</div>`;
     }
   }
   dom.craftList.innerHTML = html;
@@ -3001,6 +3144,8 @@ function pickAt(cx, cy) {
   }
   // 20261226b: 바닥에 설치된 하이브리드 알
   for (const pg of placedEggs) if (Math.hypot(pg.x - player.pos.x, pg.z - player.pos.z) < 60) consider('placedEgg', pg, null, 1.25, 0.95);
+  // 20261226e: 바닥에 설치된 3D 제작대 — 어느 부위를 탭해도 잡히도록 전체 메쉬 레이캐스트 + 후보 판정
+  for (const wb of placedWorkbenches) if (Math.hypot(wb.x - player.pos.x, wb.z - player.pos.z) < 60) consider('workbench', wb, null, 1.55, 0.95);
   // 20261226b: 나무(줄기+잎 전체)·바위(모든 블록 클러스터)는 어느 부위를 탭해도 잡히도록
   //   전체 메쉬를 직접 레이캐스트한다 (메쉬마다 userData.harvestNode = node 태그).
   //   다른 대상(공룡·픽업 등)이 레이 위에서 더 앞에 있으면 그쪽이 우선한다.
@@ -3020,7 +3165,28 @@ function pickAt(cx, cy) {
       }
     }
   }
-  if (!cands.length) return nodeHit ? { kind: 'node', n: nodeHit.n } : null;
+  // 20261226e: 설치된 제작대 전체 메쉬 레이캐스트(아무 부위나 탭 판정)
+  let wbHit = null;
+  {
+    const nearWbGroups = [];
+    for (const wb of placedWorkbenches) if (Math.hypot(wb.x - player.pos.x, wb.z - player.pos.z) < 60) nearWbGroups.push(wb.group);
+    if (nearWbGroups.length) {
+      const wh = raycaster.intersectObjects(nearWbGroups, true);
+      if (wh.length) {
+        let o = wh[0].object, hw = null;
+        while (o) {
+          if (o.userData && o.userData.workbenchId != null) { hw = placedWorkbenches.find((w) => w.uid === o.userData.workbenchId) || null; if (hw) break; }
+          o = o.parent;
+        }
+        if (hw) wbHit = { wb: hw, distance: wh[0].distance };
+      }
+    }
+  }
+  if (!cands.length) {
+    if (nodeHit && wbHit) return nodeHit.distance <= wbHit.distance ? { kind: 'node', n: nodeHit.n } : { kind: 'workbench', wb: wbHit.wb };
+    if (nodeHit) return { kind: 'node', n: nodeHit.n };
+    return wbHit ? { kind: 'workbench', wb: wbHit.wb } : null;
+  }
   cands.sort((a, b) => a.score - b.score);
   const groups = cands.filter((c) => c.score < 1.15).map((c) => c.group);
   const hits = groups.length ? raycaster.intersectObjects(groups, true) : [];
@@ -3033,13 +3199,19 @@ function pickAt(cx, cy) {
       for (const n of nodes) if (n.group === o) return { kind: 'node', n };
       for (const p of pickups) if (p.mesh === o) return { kind: 'pickup', p };
       for (const pg of placedEggs) if (pg.mesh === o) return { kind: 'placedEgg', egg: pg };
+      if (o.userData && o.userData.workbenchId != null) {
+        const hw = placedWorkbenches.find((w) => w.uid === o.userData.workbenchId);
+        if (hw) return { kind: 'workbench', wb: hw };
+      }
       if (o.userData && o.userData.harvestNode) return { kind: 'node', n: o.userData.harvestNode };
       o = o.parent;
     }
-    // 1인칭 모델 등 미인식 메쉬면 그 뒤에 있는 채집 노드 히트를 살린다
+    // 1인칭 모델 등 미인식 메쉬면 그 뒤에 있는 채집 노드·제작대 히트를 살린다
     if (nodeHit && nodeHit.distance <= hits[0].distance + 0.05) return { kind: 'node', n: nodeHit.n };
-  } else if (nodeHit) {
-    return { kind: 'node', n: nodeHit.n };
+    if (wbHit && wbHit.distance <= hits[0].distance + 0.05) return { kind: 'workbench', wb: wbHit.wb };
+  } else if (nodeHit || wbHit) {
+    if (nodeHit && wbHit) return nodeHit.distance <= wbHit.distance ? { kind: 'node', n: nodeHit.n } : { kind: 'workbench', wb: wbHit.wb };
+    return nodeHit ? { kind: 'node', n: nodeHit.n } : { kind: 'workbench', wb: wbHit.wb };
   }
   const best = cands[0];
   if (best && best.score < 0.92) {
@@ -3047,6 +3219,7 @@ function pickAt(cx, cy) {
     if (best.kind === 'node') return { kind: 'node', n: best.n };
     if (best.kind === 'pickup') return { kind: 'pickup', p: best.e || best.n };
     if (best.kind === 'placedEgg') return { kind: 'placedEgg', egg: best.n };
+    if (best.kind === 'workbench') return { kind: 'workbench', wb: best.n };
     return { kind: 'dino', e: best.e };
   }
   return null;
@@ -3157,6 +3330,17 @@ function onTapTarget(hit) {
     if (remain > 0) {
       toast(`🥚 ${ITEMS[pg.egg] ? ITEMS[pg.egg].name : '하이브리드 알'} — 부화까지 ${fmtRemain(remain)} 남았어! 🥚`, 2.6);
     } else hatchPlacedEgg(pg);
+    return true;
+  }
+  if (hit.kind === 'workbench') {
+    // 20261226e: 설치된 3D 제작대를 탭하면 제작대 모드로 🔨 제작 패널이 열림 (모든 고급 레시피 해금)
+    const wb = hit.wb;
+    if (!wb) return true;
+    const d = Math.hypot(wb.x - player.pos.x, wb.z - player.pos.z);
+    if (d > WORKBENCH_TAP_REACH) { toast('🔨 제작대에 더 가까이 다가가 다시 탭해 주세요', 1.8); sfx.deny(); return true; }
+    player.yaw = yawTo(player.pos.x, player.pos.z, wb.x, wb.z);
+    openCraft('craft', { workbench: wb });
+    toast('🔨 제작대 사용 — 모든 고급 레시피가 열렸어!', 2.0);
     return true;
   }
   if (hit.kind === 'dino') {
@@ -3475,6 +3659,8 @@ function serializeWorld() {
     // 20261226b: 인큐베이터 배양 슬롯(실시간 readyAt) · 바닥 설치 알(30분 hatchAt) · 부화한 하이브리드(유아기 adultAt/성체)
     incubating: player.incubating ? { ...player.incubating } : null,
     placedEggs: placedEggs.map((pg) => ({ egg: pg.egg, hybrid: pg.hybrid, x: pg.x, z: pg.z, placedAt: pg.placedAt, hatchAt: pg.hatchAt })),
+    // 20261226e: 바닥에 설치한 3D 제작대 (멀티로만 들어온 원격 제작대는 내 월드 저장에 넣지 않는다)
+    placedWorkbenches: placedWorkbenches.filter((wb) => !wb.remote).map((wb) => ({ x: wb.x, z: wb.z, rot: wb.mesh ? wb.mesh.rotation.y : 0, at: wb.at })),
     hybridWilds: wilds.filter((w) => w.hatched && !w.tamed).map((w) => ({
       id: w.sp.id, x: w.pos.x, z: w.pos.z, yaw: w.yaw, hp: Math.max(1, Math.round(w.hp)), maxHp: w.maxHp || eMaxHp(w),
       level: w.level || 1, xp: w.xp || 0, stage: w.stage === 'adult' ? 'adult' : 'baby', adultAt: w.adultAt || 0,
@@ -3632,6 +3818,14 @@ function loadWorld(saved = null) {
         addPlacedEgg(sv.egg, sv.x, sv.z, { placedAt: sv.placedAt, hatchAt: sv.hatchAt });
       }
     }
+    // 20261226e: 바닥 설치 제작대 복원 — 옛 세이브에 placedWorkbenches가 없어도 에러 없이 []로 처리
+    clearPlacedWorkbenches();
+    if (Array.isArray(d.placedWorkbenches)) {
+      for (const sv of d.placedWorkbenches) {
+        if (!sv || !isFinite(sv.x) || !isFinite(sv.z)) continue;
+        addPlacedWorkbench(sv.x, sv.z, { rot: isFinite(sv.rot) ? sv.rot : 0, at: sv.at, by: '' });
+      }
+    }
     // 부화한 하이브리드(유아기/성체) 복원 — adultAt이 지났으면 다음 틱에 바로 성체로 자란다
     clearHatchedWilds();
     if (Array.isArray(d.hybridWilds)) {
@@ -3699,7 +3893,7 @@ function newWorld() {
   player.dashT = 0; player.areaHit = null;
   // 20261226b: 새 월드에서는 배양 슬롯·설치 알·부화한 하이브리드를 모두 비운다
   player.incubating = null;
-  if (scene) { clearPlacedEggs(); clearHatchedWilds(); }
+  if (scene) { clearPlacedEggs(); clearHatchedWilds(); clearPlacedWorkbenches(); }
   app.eggT = 0; app.incUiKey = '';
   app.craft = { saddle: 0, axe: 0, incubator: 0 };
   app.best = {}; app.skillCd = {}; app.lastSkill = null;
@@ -3979,6 +4173,8 @@ function bindUI() {
       if (hit) { app.camFollowPause = Math.max(app.camFollowPause, 1.2); onTapTarget(hit); }
       // 20261226b: 하이브리드 알을 손에 들고 빈 땅을 탭하면 그 자리에 설치
       else if (player.heldItem && PLACED_EGG_META[player.heldItem]) tryPlaceHeldEggAt(ev.clientX, ev.clientY);
+      // 20261226e: 🔨 제작대를 손에 들고 빈 땅을 탭하면 플레이어 앞에 설치
+      else if (player.heldItem === 'workbench') tryPlaceHeldWorkbenchAt(ev.clientX, ev.clientY);
     }
   };
   dom.scene.addEventListener('pointerup', dragEnd);
@@ -3989,6 +4185,7 @@ function bindUI() {
     const hit = pickAt(ev.clientX, ev.clientY);
     if (hit) onTapTarget(hit);
     else if (player.heldItem && PLACED_EGG_META[player.heldItem]) tryPlaceHeldEggAt(ev.clientX, ev.clientY);
+    else if (player.heldItem === 'workbench') tryPlaceHeldWorkbenchAt(ev.clientX, ev.clientY);
   });
 }
 function bindEvents() {
@@ -4314,6 +4511,13 @@ function onNetEvent(from, m, peer) {
     spawnRing(m.x, y + 0.4, m.z, 0xfff2c0, 5.5, 0.6);
     spawnFloat(m.x, y + 2.2, m.z, '💥', 'tame');
     if (app.screen === 'play') toast(`🎉 ${nm} 님의 알이 부화했어!`, 2.2);
+  } else if (m.t === 'workbench_placed' && fxOk) {
+    // 20261226e: 같은 방 친구가 설치한 3D 제작대를 내 화면에도 표시 + 토스트
+    if (!placedWorkbenches.some((w) => Math.hypot(w.x - m.x, w.z - m.z) < 0.5)) addPlacedWorkbench(m.x, m.z, { by: nm, remote: true });
+    const y = heightAt(m.x, m.z);
+    spawnRing(m.x, y + 0.3, m.z, 0xffd27a, 4.2, 0.7);
+    spawnFloat(m.x, y + 2.2, m.z, '🔨', 'info');
+    if (app.screen === 'play') toast(`🔨 ${nm} 님이 제작대를 설치했어!`, 2.4);
   }
 }
 function sendEmojiPing(emoji) {
@@ -4586,6 +4790,11 @@ const debug = {
   feedEntity, openInteract, closeInteract, pickAt, boardBoat, leaveBoat, callBoat, get boat() { return boat; },
   nodes, hitNode, craftItem, openCraft, closeCraft, collectPickup, onTapTarget, attackTarget,
   startIncubation, collectIncubatedEgg, placeHeldEggAt, tryPlaceHeldEggAt, groundPointFromScreen, updatePlacedEggs, updateBabyHybrids, hatchPlacedEgg, clearPlacedEggs, spawnBabyHybrid, growHybridAdult, hasIncubator, renderIncubator, renderCraft, updateIncubatorTick, invCount, HYBRID_IDS, HYBRID_INCUBATE, PLACED_EGG_META, SERUM_EXTRACT, ITEMS, RECIPES,
+  // 20261226e: 🔨 설치형 제작대 디버그·셀프테스트 API
+  addPlacedWorkbench, clearPlacedWorkbenches, placeHeldWorkbenchAt, tryPlaceHeldWorkbenchAt, workbenchNearest, workbenchSpotFree, benchState, benchUnlocked,
+  BENCH_LOCK_MSG, WORKBENCH_RANGE, WORKBENCH_TAP_REACH, WORKBENCH_COLL_R, PLACE_BENCH_DIST,
+  get placedWorkbenches() { return placedWorkbenches; }, get craftBenchId() { return app.craftBenchId; },
+  get craftBenchKey() { return app.craftBenchKey; },
   SERUM_IDS, OTHER_SERUMS, serumIdOf, serumForSpecies, incubateCostFor, HYBRID_SPECIES,
   get placedEggs() { return placedEggs; }, get incubating() { return player.incubating; }, get hybridWilds() { return wilds.filter((w) => w.hatched); },
   resolveObstacles, isFreeSpot, settleOutOfObstacles, get colliders() { return world ? world.colliders : []; }, get campColliders() { return world ? world.campColliders : []; }, get campChildren() { return world && world.camp ? world.camp.children.length : -1; },
@@ -4658,6 +4867,18 @@ window.__dino = {
       if (!app.ready) { await new Promise((r) => { const iv = setInterval(() => { if (app.ready) { clearInterval(iv); r(); } }, 50); }); }
       if (app.screen !== 'play') debug.start();
       debug.setManual(true);
+      // 20261226e: 고급 레시피(제작대 필요) 검증용 — 플레이어 앞 빈 지면에 제작대 하나를 설치한다 (테스트 내부 전용)
+      const benchNearForTest = () => {
+        for (const dist of [PLACE_BENCH_DIST, 3.0]) {
+          for (let k = 0; k < 20; k++) {
+            // 카메라·탭 레이를 가리지 않도록 플레이어 뒤쪽·옆쪽부터 빈 지면을 찾는다
+            const ang = player.yaw + Math.PI + (k === 0 ? 0 : (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.32);
+            const tx = player.pos.x + Math.sin(ang) * dist, tz = player.pos.z + Math.cos(ang) * dist;
+            if (workbenchSpotFree(tx, tz)) return addPlacedWorkbench(tx, tz, { rot: ang + Math.PI / 2, by: 'selftest' });
+          }
+        }
+        return null;
+      };
 
       // 0) 확장 대륙(1,600m)·깊은 바다·강·줌 차단 가드 확인
       chk('world-expanded', WORLD.radius >= 700 && WORLD.radius * 2 >= 1400 && WORLD.ocean.r >= 340 && WORLD.ocean.maxDepth >= 30 && RIVER.length > 20,
@@ -4931,19 +5152,21 @@ window.__dino = {
           player.heldItem = keepHeldH; syncHeldItem();
           chk('empty-hand-no-harvest', !!hn && emptyBlocked && toastOk && coolOk && stoneWorks, info);
         }
-        // 제작 재료를 채우고 안장 제작
+        // 제작 재료를 채우고 안장 제작 (20261226e: 안장은 제작대 필요 레시피 — 설치된 제작대 근처에서만)
         player.inv.wood = Math.max(player.inv.wood, 6);
         player.inv.stone = Math.max(player.inv.stone, 6);
         player.inv.plant = Math.max(player.inv.plant, 6);
+        if (!benchUnlocked()) benchNearForTest();
         const w0 = player.inv.wood, s0 = player.inv.stone, saddle0 = app.craft.saddle;
         const made = craftItem('saddle');
         chk('craft-saddle', made && app.craft.saddle === saddle0 + 1 && player.inv.wood === w0 - 3 && player.inv.stone === s0 - 2,
-          `saddle=${app.craft.saddle} wood ${w0}→${player.inv.wood} stone ${s0}→${player.inv.stone}`);
+          `saddle=${app.craft.saddle} wood ${w0}→${player.inv.wood} stone ${s0}→${player.inv.stone} bench=${benchState().via}`);
         const axeOk = craftItem('axe');
         const keepHeldAxe = player.heldItem; player.heldItem = null; equipItem('axe');
         const axeNodeDmg = nodeDamage();
         player.heldItem = keepHeldAxe; syncHeldItem();
         chk('craft-axe', axeOk && app.craft.axe === 1 && axeNodeDmg > 16, `axe=${app.craft.axe} nodeDmg=${axeNodeDmg}`);
+        clearPlacedWorkbenches(); // 다음 충돌·이동 검사에 영향 없도록 테스트용 제작대 제거
       }
 
       // 4b-2) 20261225b: 장애물(나무·바위) 충돌 차단 — 중심으로 계속 이동해도 반경 안으로 못 들어가고, 채집으로 부순 뒤에는 통과
@@ -5637,6 +5860,8 @@ window.__dino = {
         }
         chk('wild-egg-pickup-tap', eggPickOk && eggBlockOk, nestInfo);
         // 2) 💉 빈 주사기 2개 제작 → 자연의 티렉스·랩터에게서 🧪 혈청 채취
+        // 20261226e: 빈 주사기·인큐베이터는 제작대 필요 레시피 → 플레이어 뒤 가까이에 테스트용 제작대 설치
+        if (!benchUnlocked()) benchNearForTest();
         player.inv.wood = 4; player.inv.iron = 2; player.inv.flint = 2;
         const syr1 = craftItem('syringe'), syr2 = craftItem('syringe');
         const syringeCrafted = syr1 && syr2 && player.inv.syringe === 2 && player.inv.wood === 0 && player.inv.iron === 0 && player.inv.flint === 0 && ITEMS.syringe.name === '빈 주사기';
@@ -5814,6 +6039,7 @@ window.__dino = {
           `syringe=${syringeCrafted} rexSerum=${rexSerum} rapSerum=${rapSerum} lock=${lockOk} jump=${tabJump} blocked=${blockedNoInc} incub=${incubOk} ui=${uiOk} recipes=${recOk} start=${incubStartOk} remain=${remainShown} readyUi=${readyUi} eggGot=${eggGotOk} placed=${placedOk} eggPick=${eggPickHitOk} eggTap=${eggTapOk} hatch=${hatchOk} babyStage=${babyStageOk} toast=${hatchToastOk} protect=${babyProtectOk} babyTap=${babyTapOk} adult=${adultOk} save=${saveRestoreOk} | ${babyInfo} | ${adultInfo} | ${saveInfo} | placeToast=${placeToast}`);
         // 정리
         closeCraft();
+        clearPlacedWorkbenches();
         if (player.riding) dismount(true);
         cooldowns.serum = 0; cooldowns.feed = 0;
         player.inv = invKeep; app.craft = craftKeep; player.heldItem = heldKeep; player.hotbar = hbKeep; renderHotbar(); refreshEquipVisual(); updateInvHUD();
@@ -5879,6 +6105,200 @@ window.__dino = {
           `def=${defS}→${playerDefense()} cap=${capS}→${bagCap()} rawEquip=${rawEquipOk} load=${loadedE} equip=${JSON.stringify(player.equip)}`);
         player.inv = invKeep; player.equip = equipKeep; app.craft = craftKeep; refreshEquipVisual(); updateInvHUD();
         if (app.craftOpen) renderCraft();
+      }
+      {
+        // 13c-2) 20261226e: 🔨 3D 설치형 제작대(workbench) —
+        //   휴대 제작(제작대 없이 wood3+stone2) → 손에 미니 제작대 3D 소품 → 빈 땅 탭으로 플레이어 앞 2.8m 설치 →
+        //   원-원 충돌체 등록(통과 방지) → 원거리에서 고급 레시피 잠금(안내 토스트·배너·비활성 버튼) →
+        //   근처(7m)에서 해금 → 제작대 탭(전체 메쉬 레이캐스트)으로 제작대 모드 해금 → 저장/복원(옛 세이브 호환) → 멀티 방송·수신
+        debug.newWorld(); tick(1 / 60, true);
+        closeCraft(); clearPlacedWorkbenches();
+        const invKeep = { ...player.inv }, craftKeep = { ...app.craft }, heldKeep = player.heldItem, hbKeep = [...player.hotbar];
+        let lockedOk = false, bannerLockedOk = false, craftBenchOk = false, held3dOk = false, placeOk = false, colliderOk = false;
+        let farLockOk = false, farBannerOk = false, nearUnlockOk = false, nearCraftOk = false, tapHitOk = false, tapUnlockOk = false, tapCraftOk = false;
+        let saveOk = false, restoreOk = false, legacyOk = false, netSendOk = false, netRecvOk = false, infoW = '';
+        let wb = null;
+        try {
+          // 1) 제작대 없음 — 재료가 있어도 고급 레시피(인큐베이터)는 잠금 + 안내 토스트 + 패널 배너·비활성 버튼, 제작대 버튼은 맨 위에 활성
+          player.inv.wood = 10; player.inv.stone = 10; player.inv.iron = 3; player.inv.crystal = 1; player.inv.amber = 1;
+          player.hotbar = ['stone']; player.heldItem = null; renderHotbar(); syncHeldItem();
+          const incLockedRet = craftItem('incubator');
+          lockedOk = incLockedRet === false && app.craft.incubator === 0 && dom.toast.textContent.includes(BENCH_LOCK_MSG) && player.inv.iron === 3;
+          openCraft('craft');
+          const bannerL = dom.craftList.querySelector('.wb-banner.locked');
+          const wbBtnTop = dom.craftList.querySelector('.wb-banner button[data-craft="workbench"]');
+          const lkBtn = dom.craftList.querySelector('button[data-locked="bench"]');
+          const lockedRows = dom.craftList.querySelectorAll('.craft-item.locked').length;
+          const bannerText = bannerL ? bannerL.textContent : '';
+          bannerLockedOk = !!bannerL && bannerText.includes(BENCH_LOCK_MSG) && /제작대 만들기/.test(bannerText) && !!wbBtnTop && !wbBtnTop.disabled
+            && !!lkBtn && lkBtn.disabled && lockedRows >= 10 && dom.craftList.firstElementChild === bannerL;
+          closeCraft();
+          // 2) 휴대 제작: 🪵 목재 3 + 🪨 돌 2 → 🔨 제작대 (핫바 빈 칸 자동 추가)
+          const w0 = player.inv.wood, s0 = player.inv.stone;
+          craftBenchOk = craftItem('workbench') === true && player.inv.workbench === 1 && player.inv.wood === w0 - 3 && player.inv.stone === s0 - 2
+            && player.hotbar.includes('workbench') && ITEMS.workbench.name === '제작대'; // 제작대 없이 휴대 메뉴에서도 제작 가능
+          // 3) 오른손에 미니 제작대 3D 소품 — 핫바 슬롯 탭으로 들기
+          const wbSlot = dom.hotbar.querySelector('.hb-slot[data-item="workbench"]');
+          if (wbSlot) wbSlot.click();
+          const wbMesh = explorer.heldMeshes.workbench;
+          held3dOk = !!wbSlot && player.heldItem === 'workbench' && explorer.heldKind === 'workbench' && !!wbMesh && wbMesh.visible
+            && wbMesh.children.length >= 8 && explorer.visibleHeldItems().join() === 'workbench' && wbMesh === explorer.heldGroup.children.find((c) => c.userData.heldKind === 'workbench');
+          // 4) 땅 탭 → 플레이어 앞 2.6~3.0m 지면에 3D 블록 제작대 설치 (설치한 사람이 끼지 않는 거리)
+          app.camPitch = 0.27; app.camFollowPause = 0;
+          const rectW = dom.scene.getBoundingClientRect();
+          for (let k = 0; k < 6 && !wb; k++) {
+            const ang = player.yaw + k * 0.9;
+            const gp = findLandNear(player.pos.x + Math.sin(ang) * 4.5, player.pos.z + Math.cos(ang) * 4.5, 12);
+            player.yaw = Math.atan2(gp.x - player.pos.x, gp.z - player.pos.z);
+            app.camYaw = player.yaw;
+            updateCamera(0.016, true); tick(1 / 60, true); camera.updateMatrixWorld();
+            const v = new THREE.Vector3(gp.x, heightAt(gp.x, gp.z) + 0.2, gp.z).project(camera);
+            const cx = (v.x * 0.5 + 0.5) * rectW.width + rectW.left, cy = (-v.y * 0.5 + 0.5) * rectW.height + rectW.top;
+            if (tryPlaceHeldWorkbenchAt(cx, cy)) wb = placedWorkbenches[0] || null;
+          }
+          const dP = wb ? Math.hypot(wb.x - player.pos.x, wb.z - player.pos.z) : -1;
+          placeOk = !!wb && placedWorkbenches.length === 1 && player.inv.workbench === 0 && wb.mesh.parent === scene && wb.group.children.length >= 20
+            && dP >= 2.5 && dP <= 3.1 && Math.abs(wb.y - heightAt(wb.x, wb.z)) < 0.01 && player.heldItem === null && /제작대 설치/.test(dom.toast.textContent);
+          // 5) 원-원 충돌체 등록(world.colliders + 공간 해시 그리드) — 안으로 못 들어가고 걸어가도 막힌다
+          if (wb) {
+            const rr = WORKBENCH_COLL_R + walkCollR;
+            const probe = { x: wb.x + 0.5, z: wb.z };
+            resolveObstacles(probe, walkCollR);
+            const pushedOut = Math.hypot(probe.x - wb.x, probe.z - wb.z) >= rr - 0.06;
+            // 플레이어를 제작대 쪽으로 걷게 해서 최소 거리가 rr 밑으로 내려가지 않는지 확인
+            const posBefore = player.pos.clone();
+            app.camYaw = yawTo(player.pos.x, player.pos.z, wb.x, wb.z); app.camFollowPause = 0; app.camYaw = player.yaw;
+            app.debugInput = { x: 0, y: 1 };
+            let minD = 1e9;
+            for (let i = 0; i < 55; i++) { tick(1 / 60, true); minD = Math.min(minD, Math.hypot(player.pos.x - wb.x, player.pos.z - wb.z)); }
+            app.debugInput = null;
+            const endD = Math.hypot(player.pos.x - wb.x, player.pos.z - wb.z);
+            player.pos.copy(posBefore); tick(1 / 60, true);
+            colliderOk = world.colliders.includes(wb.collider) && wb.collider.kind === 'workbench' && wb.collider.active === true && wb.collider.r === WORKBENCH_COLL_R
+              && isFreeSpot(wb.x, wb.z, walkCollR) === false && dP >= rr - 0.01 && pushedOut && minD >= rr - 0.08 && endD >= rr - 0.08 && endD < dP - 0.4;
+            infoW += ` walkEnd=${endD.toFixed(2)} minD=${minD.toFixed(2)} rr=${rr.toFixed(2)}`;
+          }
+          // 6) 원거리(40m 밖): 제작대 해금 꺼짐 — 고급 레시피(안장)는 다시 잠기고, 생존 기초템(돌도끼)은 휴대 제작 가능
+          if (wb) {
+            const far = findLandNear(wb.x + 40, wb.z + 8, 40);
+            debug.teleport(far.x, far.z, 0); tick(1 / 60, true);
+            player.inv.wood = 8; player.inv.stone = 8;
+            app.craft.saddle = 0; app.craft.axe = 0;
+            const bsFar = benchState();
+            const saddleLocked = craftItem('saddle');
+            const saddleToast = dom.toast.textContent;
+            farLockOk = bsFar.unlocked === false && saddleLocked === false && app.craft.saddle === 0 && saddleToast.includes(BENCH_LOCK_MSG) && Math.hypot(player.pos.x - wb.x, player.pos.z - wb.z) > 30;
+            const axeFree = craftItem('axe'); // 돌도끼는 제작대 없이도 휴대 제작 가능
+            openCraft('craft');
+            const farBanner = dom.craftList.querySelector('.wb-banner.locked');
+            const farLockBtn = dom.craftList.querySelector('button[data-locked="bench"]');
+            farBannerOk = axeFree === true && app.craft.axe === 1 && !!farBanner && !!farLockBtn && farLockBtn.disabled && !dom.craftList.querySelector('.wb-banner.unlocked');
+            closeCraft();
+            // 7) 제작대 7m 이내에서 상단 🔨로 열기 → 근처 제작대 자동 해금 → 고급 레시피(인큐베이터) 버튼 활성·제작 성공
+            const nearQ = findLandNear(wb.x + 4.2, wb.z + 1.2, 14);
+            debug.teleport(nearQ.x, nearQ.z, yawTo(nearQ.x, nearQ.z, wb.x, wb.z)); tick(1 / 60, true);
+            const dNear = Math.hypot(player.pos.x - wb.x, player.pos.z - wb.z);
+            player.inv.iron = 3; player.inv.crystal = 1; player.inv.amber = 1; player.inv.wood = 8; player.inv.stone = 8; app.craft.incubator = 0;
+            const bsNear = benchState();
+            openCraft('craft');
+            const nearBanner = dom.craftList.querySelector('.wb-banner.unlocked');
+            const incBtn = dom.craftList.querySelector('button[data-craft="incubator"]');
+            nearUnlockOk = dNear <= WORKBENCH_RANGE && bsNear.unlocked === true && bsNear.via === 'near' && app.craftBenchId === null
+              && !!nearBanner && !dom.craftList.querySelector('.wb-banner.locked') && !!incBtn && !incBtn.disabled;
+            if (incBtn) incBtn.click();
+            nearCraftOk = app.craft.incubator === 1 && hasIncubator();
+            closeCraft();
+            // 8) 설치된 3D 제작대를 탭(전체 메쉬 레이캐스트) → 제작대 모드로 🔨 패널 열림 → 안장을 버튼으로 제작
+            const tapQ = findLandNear(wb.x + 4.6, wb.z - 1.6, 14);
+            debug.teleport(tapQ.x, tapQ.z, yawTo(tapQ.x, tapQ.z, wb.x, wb.z));
+            app.camYaw = player.yaw; app.camPitch = 0.27; app.camFollowPause = 0;
+            updateCamera(0.016, true); tick(1 / 60, true); camera.updateMatrixWorld();
+            const wv = new THREE.Vector3(wb.x, wb.y + 1.0, wb.z).project(camera);
+            const wSx = (wv.x * 0.5 + 0.5) * rectW.width + rectW.left, wSy = (-wv.y * 0.5 + 0.5) * rectW.height + rectW.top;
+            const wHit = pickAt(wSx, wSy);
+            tapHitOk = !!wHit && wHit.kind === 'workbench' && wHit.wb === wb;
+            if (wHit && wHit.kind === 'workbench') onTapTarget(wHit);
+            const tapBanner = dom.craftList.querySelector('.wb-banner.unlocked');
+            tapUnlockOk = app.craftOpen && !dom.craftPanel.classList.contains('hidden') && app.craftBenchId === wb.uid
+              && benchState().via === 'tap' && !!tapBanner && !dom.craftList.querySelector('.wb-banner.locked');
+            player.inv.wood = 8; player.inv.stone = 8; app.craft.saddle = 0;
+            renderCraft();
+            const sdlBtn = dom.craftList.querySelector('button[data-craft="saddle"]');
+            if (sdlBtn) sdlBtn.click();
+            tapCraftOk = app.craft.saddle === 1 && dom.toast.textContent.includes('안장');
+            closeCraft();
+            // 9) 저장/복원 — placedWorkbenches가 localStorage에 들어가고 loadWorld에서 3D·충돌체까지 돌아온다
+            player.inv.workbench = 0;
+            const savedW = saveWorld('selftest-workbench');
+            const rawW = readSave();
+            const rawWbOk = !!rawW && Array.isArray(rawW.placedWorkbenches) && rawW.placedWorkbenches.length === 1
+              && Math.abs(rawW.placedWorkbenches[0].x - wb.x) < 0.01 && Math.abs(rawW.placedWorkbenches[0].z - wb.z) < 0.01;
+            clearPlacedWorkbenches();
+            const clearedOk = placedWorkbenches.length === 0 && !world.colliders.includes(wb.collider) && isFreeSpot(wb.x, wb.z, walkCollR) === true;
+            const loadedW = loadWorld(); tick(1 / 60, true);
+            const wb2 = placedWorkbenches[0] || null;
+            const restoredOk = !!wb2 && Math.abs(wb2.x - wb.x) < 0.01 && Math.abs(wb2.z - wb.z) < 0.01 && wb2.mesh.parent === scene
+              && world.colliders.includes(wb2.collider) && wb2.collider.active === true && isFreeSpot(wb2.x, wb2.z, walkCollR) === false
+              && wb2.mesh.getObjectByProperty('type', 'Mesh') !== undefined;
+            saveOk = savedW && rawWbOk && clearedOk;
+            restoreOk = loadedW && restoredOk;
+            // 옛 세이브(placedWorkbenches 필드 없음)도 에러 없이 []로 처리
+            const oldRaw = readSave();
+            if (oldRaw) { delete oldRaw.placedWorkbenches; try { localStorage.setItem(SAVE_KEY, JSON.stringify(oldRaw)); } catch { /* ignore */ } }
+            const legacyLoaded = loadWorld(); tick(1 / 60, true);
+            legacyOk = legacyLoaded === true && placedWorkbenches.length === 0 && oldRaw && !('placedWorkbenches' in oldRaw);
+            // 10) 멀티 방송·수신 — 방에 있을 때 설치하면 workbench_placed 이벤트 방송, 받으면 3D 제작대 표시 + 토스트
+            if (wb2) {
+              const prevRoom = net.room, prevPublish = net._publish;
+              const sent = [];
+              try {
+                net.room = 'WBT1';
+                net._publish = (obj) => { sent.push(obj); return true; };
+                const spotQ = findLandNear(player.pos.x - Math.sin(player.yaw) * 2.8, player.pos.z - Math.cos(player.yaw) * 2.8, 14);
+                let spot = workbenchSpotFree(spotQ.x, spotQ.z) ? spotQ : null;
+                if (!spot) {
+                  for (let k = 0; k < 24 && !spot; k++) {
+                    const a = (k / 24) * TAU;
+                    const tx = player.pos.x + Math.cos(a) * 2.8, tz = player.pos.z + Math.sin(a) * 2.8;
+                    if (workbenchSpotFree(tx, tz)) spot = { x: tx, z: tz };
+                  }
+                }
+                player.inv.workbench = 1;
+                player.heldItem = 'workbench'; syncHeldItem();
+                const wb3 = spot ? placeHeldWorkbenchAt(spot.x, spot.z, { rot: 0.4 }) : null;
+                netSendOk = !!wb3 && sent.some((o) => o.t === 'workbench_placed' && o.name === net.name
+                  && Math.abs(o.x - Math.round(wb3.x * 10) / 10) < 0.11 && Math.abs(o.z - Math.round(wb3.z * 10) / 10) < 0.11);
+                const before = placedWorkbenches.length;
+                const rx = (wb3 ? wb3.x : player.pos.x) + 3.4, rz = (wb3 ? wb3.z : player.pos.z) - 2.2;
+                const evJson = JSON.stringify({ t: 'workbench_placed', x: rx, z: rz, name: '지우' });
+                net._onMessage(`${TOPIC_ROOT}WBT1/peerw1`, evJson);
+                const recvWb = placedWorkbenches[placedWorkbenches.length - 1];
+                const recvOk = placedWorkbenches.length === before + 1 && !!recvWb && recvWb.remote === true && recvWb.mesh.parent === scene
+                  && Math.abs(recvWb.x - rx) < 0.11 && Math.abs(recvWb.z - rz) < 0.11 && !!recvWb.collider && world.colliders.includes(recvWb.collider)
+                  && recvWb.collider.kind === 'workbench' && /🔨 지우 님이 제작대를 설치했어!/.test(dom.toast.textContent);
+                net._onMessage(`${TOPIC_ROOT}WBT1/peerw1`, evJson); // 같은 자리 중복 이벤트는 무시
+                const dupIgnored = placedWorkbenches.length === before + 1;
+                saveWorld('selftest-wb-net');
+                const rawN = readSave();
+                const remoteExcluded = !!rawN && Array.isArray(rawN.placedWorkbenches) && rawN.placedWorkbenches.every((e) => Math.hypot(e.x - rx, e.z - rz) > 0.4);
+                netRecvOk = recvOk && dupIgnored && remoteExcluded;
+                infoW += ` netSent=${sent.map((o) => o.t).join(',')} dup=${dupIgnored} remoteExcl=${remoteExcluded}`;
+              } finally {
+                net._publish = prevPublish; net.room = prevRoom;
+                if (prevRoom == null) { net.running = false; net.status = 'solo'; }
+              }
+            }
+          }
+          infoW = `locked=${lockedOk} banner=${bannerLockedOk} craft=${craftBenchOk} held=${held3dOk} place=${placeOk}(${wb ? `${wb.x.toFixed(1)},${wb.z.toFixed(1)} d=${Math.hypot(wb.x - player.pos.x, wb.z - player.pos.z).toFixed(1)}` : 'none'}) coll=${colliderOk} far=${farLockOk}/${farBannerOk} near=${nearUnlockOk}/${nearCraftOk} tap=${tapHitOk}/${tapUnlockOk}/${tapCraftOk} save=${saveOk}/${restoreOk} legacy=${legacyOk} net=${netSendOk}/${netRecvOk} |` + infoW;
+        } catch (err) {
+          infoW = 'exception ' + ((err && err.message) || err) + ' ' + infoW;
+        } finally {
+          closeCraft(); clearPlacedWorkbenches();
+          player.inv = invKeep; app.craft = { ...craftKeep }; player.heldItem = heldKeep; player.hotbar = hbKeep;
+          renderHotbar(); refreshEquipVisual(); updateInvHUD(); syncHeldItem();
+        }
+        chk('workbench-craft-place-use', lockedOk && bannerLockedOk && craftBenchOk && held3dOk && placeOk && colliderOk && farLockOk && farBannerOk
+          && nearUnlockOk && nearCraftOk && tapHitOk && tapUnlockOk && tapCraftOk && saveOk && restoreOk && legacyOk && netSendOk && netRecvOk, infoW);
       }
       {
         // 13d) 20261226b: 안장 티어(1~4) — 강한 공룡일수록 더 멋있는 안장 (하이브리드는 항상 4)
@@ -6012,7 +6432,7 @@ window.__dino = {
           const onlineUi = net.status === 'online' && net.connected === true && dom.multiStatus.textContent === `방 ${roomCode} · 1명 접속`
             && dom.multiDot.classList.contains('online') && dom.btnMultiHud.classList.contains('live');
           link = dom.multiLink.value || '';
-          const linkOk = link.includes('v=20261226d') && link.includes(`room=${roomCode}`) && link === inviteLink(roomCode) && /^https?:\/\//.test(link);
+          const linkOk = link.includes('v=20261226e') && link.includes(`room=${roomCode}`) && link === inviteLink(roomCode) && /^https?:\/\//.test(link);
           const copyBtnOk = !!dom.multiCopy && /링크 복사/.test(dom.multiCopy.textContent);
           const roomOk = codeShape && connectingUi && onlineUi && linkOk && copyBtnOk && net.name === '테스터';
           // 4) 같은 방에 친구가 들어온 상황(실제 MQTT PUBLISH 패킷을 소켓에 전달) → 2명 접속 · 배지 2 · 참가자 칩

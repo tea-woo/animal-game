@@ -1,5 +1,5 @@
 // DINO TAMER — 탐험가 플레이어 모델 (걷기·공격·탑승 자세)
-import THREE from './three.js?v=20261226d';
+import THREE from './three.js?v=20261226e';
 
 // iOS Safari는 viewport user-scalable=no를 무시하므로 터치 이벤트 레벨에서 더블탭·핀치 확대를 완전 차단한다.
 // (index.html 인라인 가드 + style.css touch-action + 본 가드의 3중 방어)
@@ -144,6 +144,21 @@ function buildHeldItem(kind) {
       part(new THREE.BoxGeometry(0.07 * sc, 0.07 * sc, 0.03), spotCol, sx * sc * 1.5, (0.14 + sy) * sc + 0.03, sz * sc * 1.5 + (sz > 0.1 ? 0.05 : 0.05), spot);
     }
     g.rotation.set(0.08, 0.2, -0.12);
+  } else if (kind === 'workbench') {
+    // 20261226e: 🔨 제작대(휴대용 미니어처) — 작은 나무 작업대: 상판·다리 4개·하부 선반·작은 망치
+    const w = 0xb58552, wd = 0x6a4523, wl = 0xd0a36a, mt = 0x9aa3ab, md = 0x5f6a72;
+    part(new THREE.BoxGeometry(0.44, 0.06, 0.28), w, 0, 0.16, 0.03, { roughness: 0.86, flat: true });
+    part(new THREE.BoxGeometry(0.47, 0.03, 0.05), wl, 0, 0.195, 0.16, { roughness: 0.8, flat: true });
+    part(new THREE.BoxGeometry(0.47, 0.03, 0.05), wl, 0, 0.195, -0.1, { roughness: 0.8, flat: true });
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) part(new THREE.BoxGeometry(0.05, 0.22, 0.05), wd, sx * 0.18, 0.04, 0.03 + sz * 0.1, { roughness: 0.9, flat: true });
+    part(new THREE.BoxGeometry(0.34, 0.03, 0.2), w, 0, 0.03, 0.03, { roughness: 0.86, flat: true });
+    // 작은 망치 (자루 + 머리)
+    part(new THREE.BoxGeometry(0.025, 0.025, 0.17), wl, -0.1, 0.215, 0.04, { roughness: 0.8, flat: true, rot: [0, 0.5, 0] });
+    part(new THREE.BoxGeometry(0.07, 0.045, 0.04), mt, -0.138, 0.22, -0.018, { roughness: 0.45, metalness: 0.5, flat: true, rot: [0, 0.5, 0] });
+    // 작은 톱
+    part(new THREE.BoxGeometry(0.22, 0.018, 0.055), mt, 0.06, 0.21, 0.07, { roughness: 0.45, metalness: 0.5, flat: true, rot: [0, -0.4, 0] });
+    part(new THREE.BoxGeometry(0.07, 0.03, 0.06), md, -0.08, 0.21, 0.025, { roughness: 0.6, flat: true, rot: [0, -0.4, 0] });
+    g.rotation.set(0.1, 0.25, -0.18);
   }
   return g;
 }
@@ -244,7 +259,7 @@ export function buildExplorer(opts = {}) {
   heldGroup.visible = false;
   armR.el.add(heldGroup);
   const heldMeshes = {};
-  for (const k of ['meat', 'fish', 'plant', 'wood', 'stone', 'saddle', 'axe', 'syringe', 'serum_rex', 'serum_raptor', 'serum_carno', 'egg_dino', 'egg_indominus', 'egg_indoraptor', 'egg_scorpios']) {
+  for (const k of ['meat', 'fish', 'plant', 'wood', 'stone', 'saddle', 'axe', 'syringe', 'serum_rex', 'serum_raptor', 'serum_carno', 'egg_dino', 'egg_indominus', 'egg_indoraptor', 'egg_scorpios', 'workbench']) {
     const item = buildHeldItem(k);
     item.visible = false;
     heldGroup.add(item);

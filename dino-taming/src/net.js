@@ -2,13 +2,13 @@
 //  · GitHub Pages 같은 정적 호스팅에서도 iPhone Safari(LTE/5G/Wi-Fi, NAT 무관)끼리 붙도록
 //    WebSocket 위의 MQTT 3.1.1 을 직접 구현했다 (외부 라이브러리 0, 순수 JS).
 //  · 방 코드(영문/숫자 4자리) = 토픽 이름. 토픽 접두사 teawoo-dino-tamer/v1/rooms/<ROOM>/<보낸사람id>
-//  · 메시지는 JSON: hi / state / emoji / egg_placed / egg_hatched / bye
+//  · 메시지는 JSON: hi / state / emoji / egg_placed / egg_hatched / workbench_placed / bye
 //  · 연결 상태 기계는 "시도(attempt) 토큰 + 시도별 폴백 타이머"로 관리한다.
 //    재연결로 소켓이 교체되더라도 새 시도가 자기 폴백 타이머를 새로 걸고, 늦게 도착한 옛 소켓의
 //    close 이벤트는 현재 시도가 아니므로 무시된다 → 폴백(예비 브로커 전환)이 사라지지 않는다.
 //  · 브로커가 끊기거나 실패해도 예외를 밖으로 던지지 않는다 → 게임은 솔로 플레이 그대로 계속.
 
-export const APP_VERSION = '20261226d';
+export const APP_VERSION = '20261226e';
 
 /* ── 브로커 후보 (앞에서부터 시도, 실패하면 다음으로) ────────────── */
 export const BROKERS = [
@@ -65,7 +65,7 @@ export function roomFromUrl(href) {
     return isValidRoom(r) ? r : null;
   } catch (e) { return null; }
 }
-/** 초대 링크 — ?v=20261226d&room=XXXX */
+/** 초대 링크 — ?v=20261226e&room=XXXX */
 export function inviteLink(code, opts = {}) {
   const version = opts.version || APP_VERSION;
   const base = opts.href || (typeof location !== 'undefined' ? location.href : 'http://localhost/');
@@ -498,6 +498,8 @@ export class Net {
   sendEmoji(emoji) { return this.sendEvent('emoji', { e: String(emoji || '').slice(0, 4) }); }
   sendEggPlaced(egg, x, z) { return this.sendEvent('egg_placed', { egg, x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 }); }
   sendEggHatched(egg, x, z, hybrid) { return this.sendEvent('egg_hatched', { egg, hybrid, x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 }); }
+  // 20261226e: 같은 방 친구 화면에도 설치한 3D 제작대가 보이도록 설치 좌표를 알린다
+  sendWorkbenchPlaced(x, z) { return this.sendEvent('workbench_placed', { x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 }); }
 
   /* ── 받기 (브로커 없이 로컬 시뮬레이션에서도 그대로 동작) ──────── */
   _onMessage(topic, text) {
@@ -540,7 +542,7 @@ export class Net {
       this.peers.delete(from);
       this._emitPeers();
       this._emit('onLeave', from, 'bye', p);
-    } else if (t === 'emoji' || t === 'egg_placed' || t === 'egg_hatched') {
+    } else if (t === 'emoji' || t === 'egg_placed' || t === 'egg_hatched' || t === 'workbench_placed') {
       const p = this.peers.get(from);
       if (p) { p.lastSeen = now; p.online = true; }
       this._emit('onEvent', from, m, p || null);
