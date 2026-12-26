@@ -1,17 +1,17 @@
 // DINO TAMER — 메인 게임 루프 (탐험·채집·길들이기·탑승·스킬·성격 AI·바이옴·해양)
-import THREE from './three.js?v=20261226c';
-import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261226c';
+import THREE from './three.js?v=20261226d';
+import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261226d';
 import {
   buildWorld, heightAt, biomeAt, WORLD, BIOMES, isDeepWater, riverDist, RIVER,
   makeCarrot, makeCabbage, makePumpkin, makeBerryBush, makeFernShoot, makeAvocado,
   makePine, makeBroadleaf, makePalm, makeDeadTree, makeRock, makeDinoEggNest, makeHybridEgg,
-} from './world.js?v=20261226c';
-import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261226c';
-import { buildDino } from './dinomodels.js?v=20261226c';
-import { buildExplorer, installZoomGuards } from './player.js?v=20261226c';
-import { Sfx } from './audio.js?v=20261226c';
-import { heartTexture, glowTexture } from './textures.js?v=20261226c';
-import { Net, BROKERS, TOPIC_ROOT, makeRoomCode, sanitizeRoom, isValidRoom, sanitizeName, roomFromUrl, inviteLink, colorForId, PEER_COLORS, APP_VERSION, NAME_MAX } from './net.js?v=20261226c';
+} from './world.js?v=20261226d';
+import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261226d';
+import { buildDino } from './dinomodels.js?v=20261226d';
+import { buildExplorer, installZoomGuards } from './player.js?v=20261226d';
+import { Sfx } from './audio.js?v=20261226d';
+import { heartTexture, glowTexture } from './textures.js?v=20261226d';
+import { Net, BROKERS, TOPIC_ROOT, makeRoomCode, sanitizeRoom, isValidRoom, sanitizeName, roomFromUrl, inviteLink, colorForId, PEER_COLORS, APP_VERSION, NAME_MAX } from './net.js?v=20261226d';
 
 /* ── 전역 상태 ───────────────────────────────────────── */
 let renderer, scene, camera, world, sfx, explorer;
@@ -91,9 +91,10 @@ function findLandNear(x, z, maxR = 60) {
   return { x: 0, z: 6 };
 }
 
-/* ── 20261225b: 장애물 충돌 (나무·바위·야영지 소품·채집 노드) ────────────
-   - 정적 소품(약 900개)은 16m 공간 해시 그리드로 후보만 추려 검사하고,
-     야영지 소품(5개)과 채집 노드(46개)는 소량이라 거리 제곱 선형 검사만 한다.
+/* ── 20261225b: 장애물 충돌 (나무·바위·채집 노드) ────────────────────────
+   - 정적 소품(약 900개)은 16m 공간 해시 그리드로 후보만 추려 검사한다.
+   - 20261226d: 시작 캠프 제거 — 야영지 소품 충돌체(5개)는 없고 campColliders는 빈 배열(호환용).
+   - 채집 노드(46개)는 소량이라 거리 제곱 선형 검사만 한다.
    - 원-원 밀어내기라 장애물 가장자리를 따라 자연스럽게 미끄러진다. */
 const COLL_CELL = 16;
 const collGrid = new Map();
@@ -3313,7 +3314,7 @@ function spawnSpotOk(x, z, prev = null) {
   if (!isFinite(x) || !isFinite(z)) return false;
   const d0 = Math.hypot(x, z);
   if (d0 > WORLD.playRadius - 90) return false;
-  if (d0 < 42) return false; // 기존 고정 시작점(중앙 야영지)과 겹치지 않게
+  if (d0 < 42) return false; // 기존 고정 시작점(중앙 좌표 0,0 부근)과 겹치지 않게
   const h = heightAt(x, z);
   if (h < WORLD.waterY + 1.1) return false;
   if (distOfOcean(x, z) < WORLD.ocean.r + 46) return false;
@@ -3355,12 +3356,12 @@ function pickSpawnPoint(prev = app.spawn) {
       }
     }
   }
-  // 안전망: 그래도 못 찾으면 중앙 야영지
+  // 안전망: 그래도 못 찾으면 중앙 평원
   return { x: 0, z: 0, zone: 'plains', zoneName: '초원', biome: 'plains', biomeName: '초원' };
 }
 /* ── 20261226c: 멀티 방 시작 지점 — 같은 방 친구들과 같은 자리에서 출발한다 ──
    · 이미 놀고 있는 친구(최근 state 수신)가 있으면 그 곁
-   · 아니면 방 코드로 정해지는 같은 야영지 (누가 먼저 들어와도 같은 자리 → 만나기 쉽다)
+   · 아니면 방 코드로 정해지는 같은 지점 (누가 먼저 들어와도 같은 자리 → 만나기 쉽다)
    · 지형·야생 배치는 결정론적이라 기기끼리 좌표가 그대로 통한다 */
 function roomSeed(code) {
   let h = 2166136261;
@@ -3406,11 +3407,11 @@ function multiSpawnForRoom(baseSp) {
       return { x: q.x, z: q.z, zone: baseSp.zone, zoneName: baseSp.zoneName, biome: b.id, biomeName: b.name, mpRoom: room, nearBuddy: bestName || true };
     }
   }
-  // 2) 방 코드로 정해지는 같은 야영지
+  // 2) 방 코드로 정해지는 같은 지점
   const det = pickRoomSpawn(room);
   return det || baseSp;
 }
-// 야영지·주변 초반 자원(채집물·작은 돌·나무/바위)을 선택한 스폰 지점 기준으로 재배치
+// 주변 초반 자원(채집물·작은 돌·나무/바위)을 선택한 스폰 지점 기준으로 재배치 (20261226d: 캠프 없음)
 function placeStarterPickups(sx, sz) {
   for (const p of pickups) {
     if (!p.starter) continue;
@@ -3684,7 +3685,7 @@ function enterPlay() {
 // ▶ 플레이: 매번 다른 스폰 지점에서 새 월드 시작 (기존 저장은 새 월드로 덮어쓴다)
 function newWorld() {
   let sp = pickSpawnPoint(app.spawn);
-  // 20261226c: 멀티 방에서는 같은 방 친구들과 같은 자리(친구 곁 또는 방의 야영지)에서 시작
+  // 20261226c: 멀티 방에서는 같은 방 친구들과 같은 자리(친구 곁 또는 방의 같은 지점)에서 시작
   if (net && net.room) sp = multiSpawnForRoom(sp);
   if (app.screen === 'play') teardownPlayState();
   applySpawnToWorld(sp);
@@ -3713,8 +3714,8 @@ function newWorld() {
   updateAtBiome();
   enterPlay();
   if (sp.nearBuddy) toast(`👥 같은 방 친구 곁에서 함께 시작! ${app.biome.icon} ${app.biome.name} — 가까이서 함께 탐험해 보자`, 3.4);
-  else if (sp.mpRoom) toast(`👥 방 ${sp.mpRoom}의 야영지에서 함께 시작! ${app.biome.icon} ${app.biome.name} — 친구가 들어오면 여기 나타나`, 3.4);
-  else toast(`${app.biome.icon} ${app.biome.name}의 새 야영지에서 모험이 시작된다! 주변 채소를 줍고 공룡에게 먹이를 줘 보자`, 3.4);
+  else if (sp.mpRoom) toast(`👥 방 ${sp.mpRoom}의 같은 자리에서 함께 시작! ${app.biome.icon} ${app.biome.name} — 친구가 들어오면 여기 나타나`, 3.4);
+  else toast(`${app.biome.icon} ${app.biome.name}의 야생에서 모험이 시작된다! 주변 채소를 줍고 공룡에게 먹이를 줘 보자`, 3.4);
   saveWorld('new');
   return sp;
 }
@@ -4587,7 +4588,7 @@ const debug = {
   startIncubation, collectIncubatedEgg, placeHeldEggAt, tryPlaceHeldEggAt, groundPointFromScreen, updatePlacedEggs, updateBabyHybrids, hatchPlacedEgg, clearPlacedEggs, spawnBabyHybrid, growHybridAdult, hasIncubator, renderIncubator, renderCraft, updateIncubatorTick, invCount, HYBRID_IDS, HYBRID_INCUBATE, PLACED_EGG_META, SERUM_EXTRACT, ITEMS, RECIPES,
   SERUM_IDS, OTHER_SERUMS, serumIdOf, serumForSpecies, incubateCostFor, HYBRID_SPECIES,
   get placedEggs() { return placedEggs; }, get incubating() { return player.incubating; }, get hybridWilds() { return wilds.filter((w) => w.hatched); },
-  resolveObstacles, isFreeSpot, settleOutOfObstacles, get colliders() { return world ? world.colliders : []; }, get campColliders() { return world ? world.campColliders : []; },
+  resolveObstacles, isFreeSpot, settleOutOfObstacles, get colliders() { return world ? world.colliders : []; }, get campColliders() { return world ? world.campColliders : []; }, get campChildren() { return world && world.camp ? world.camp.children.length : -1; },
   get collStaticCount() { return collStaticCount; },
   equipItem, syncHeldItem, updateInvHUD, get heldItem() { return player.heldItem; },
   get craft() { return app.craft; },
@@ -5438,7 +5439,7 @@ window.__dino = {
         }
       }
       {
-        // 랜덤 스폰 다양성: 새 월드를 반복 시작하면 매번 다른 안전한 육지·다른 바이옴 지대, 야영지와 초반 자원도 함께 이동
+        // 랜덤 스폰 다양성: 새 월드를 반복 시작하면 매번 다른 안전한 육지·다른 바이옴 지대, 초반 자원도 함께 이동 (20261226d: 캠프는 없음)
         const pts = [];
         const zones = new Set();
         let allOk = true, campOk = true, badInfo = '';
@@ -5449,10 +5450,11 @@ window.__dino = {
           if (!ok) { allOk = false; badInfo = `x=${app.spawn.x.toFixed(1)} z=${app.spawn.z.toFixed(1)} h=${heightAt(app.spawn.x, app.spawn.z).toFixed(1)}`; }
           pts.push({ x: app.spawn.x, z: app.spawn.z, zone: app.spawn.zone });
           zones.add(app.spawn.zone);
-          const campNearOk = !!(world.camp && world.camp.children[0] && Math.hypot(world.camp.children[0].position.x - app.spawn.x, world.camp.children[0].position.z - app.spawn.z) < 20);
+          // 20261226d: 시작 캠프 제거 — 스폰 지점 주변에 야영지(텐트·모닥불·상자·깃발·충돌체)가 없어야 한다
+          const campGoneOk = !!world.camp && world.camp.children.length === 0 && world.campColliders.length === 0 && world.colliders.every((c) => !c.camp);
           const nodeNear = nodes.some((n) => n.starter && n.alive && Math.hypot(n.x - app.spawn.x, n.z - app.spawn.z) < 40);
           const pickNear = pickups.some((p) => p.starter && Math.hypot(p.x - app.spawn.x, p.z - app.spawn.z) < 30);
-          if (!(campNearOk && nodeNear && pickNear)) campOk = false;
+          if (!(campGoneOk && nodeNear && pickNear)) campOk = false;
         }
         let distinct = 0, consecGap = 1e9;
         for (let i = 0; i < pts.length; i++) {
@@ -5460,7 +5462,42 @@ window.__dino = {
           if (i > 0) consecGap = Math.min(consecGap, Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z));
         }
         chk('random-spawn-diversity', allOk && campOk && distinct >= 7 && zones.size >= 2 && consecGap >= 100,
-          `distinct=${distinct}/10 zones=${[...zones].join(',')} consecGap=${consecGap.toFixed(0)}m safe=${allOk} camp=${campOk} pts=${pts.slice(0, 4).map((q) => `${q.zone}(${q.x.toFixed(0)},${q.z.toFixed(0)})`).join(' ')} ${badInfo}`);
+          `distinct=${distinct}/10 zones=${[...zones].join(',')} consecGap=${consecGap.toFixed(0)}m safe=${allOk} campFree=${campOk} pts=${pts.slice(0, 4).map((q) => `${q.zone}(${q.x.toFixed(0)},${q.z.toFixed(0)})`).join(' ')} ${badInfo}`);
+      }
+      {
+        // 12b) 20261226d: 시작 캠프 제거 — 싱글(▶ 플레이)·멀티 방 코드 고정 지점·친구 곁 스폰 모두 캠프 없이 순수 야생에서 시작
+        let singleOk = false, roomOk = false, buddyOk = false, info = '';
+        const campFree = () => !!world.camp && world.camp.children.length === 0 && world.campColliders.length === 0
+          && world.colliders.every((c) => !c.camp && !['tent', 'crate', 'barrel', 'flag'].includes(c.kind));
+        const prevRoom = net ? net.room : null;
+        try {
+          clearRemotes();
+          if (net && net.room) net.leave();
+          // 1) 싱글 ▶ 플레이
+          const spS = debug.newWorld(); tick(1 / 60, true);
+          singleOk = campFree() && !!spS && !spS.mpRoom && Math.hypot(app.spawn.x - spS.x, app.spawn.z - spS.z) < 0.01 && Math.hypot(player.pos.x - spS.x, player.pos.z - spS.z) < 14;
+          // 2) 멀티 방 코드 고정 시작 지점 (친구 없음)
+          net.room = 'D26D';
+          const spR = debug.newWorld(); tick(1 / 60, true);
+          roomOk = campFree() && !!spR && spR.mpRoom === 'D26D' && Math.hypot(app.spawn.x - spR.x, app.spawn.z - spR.z) < 0.01;
+          // 3) 같은 방 친구 곁 스폰
+          const px = player.pos.x, pz = player.pos.z;
+          net._onMessage(`${TOPIC_ROOT}D26D/campb1`, JSON.stringify({ t: 'state', id: 'campb1', name: '친구', x: px + 3.4, y: heightAt(px + 3.4, pz + 2.4), z: pz + 2.4, yaw: 0, anim: 'idle', heldItem: null, equip: {}, ridingSpecies: null, hp: 100 }));
+          const spB = debug.newWorld(); tick(1 / 60, true);
+          buddyOk = campFree() && !!spB && !!spB.nearBuddy && Math.hypot(app.spawn.x - spB.x, app.spawn.z - spB.z) < 0.01 && Math.hypot(player.pos.x - px, player.pos.z - pz) < 14;
+          info = `single=${singleOk} room=${roomOk} buddy=${buddyOk} campChildren=${world.camp.children.length} campColliders=${world.campColliders.length} colliders=${world.colliders.length} spawn=(${app.spawn.x.toFixed(0)},${app.spawn.z.toFixed(0)})`;
+        } catch (err) {
+          info = 'exception ' + ((err && err.message) || err) + ' ' + info;
+        } finally {
+          clearRemotes();
+          if (net) {
+            net.peers.clear();
+            if (prevRoom) net.room = prevRoom; else { net.room = null; net.running = false; net.status = 'solo'; }
+            try { net._emitPeers(); } catch { /* ignore */ }
+          }
+          renderMultiUI();
+        }
+        chk('start-no-camp', singleOk && roomOk && buddyOk, info);
       }
 
       // 13) 20261226b: 하이브리드 야생 스폰 제외 · 💉 빈 주사기 → 🧪 혈청 · 🧬 인큐베이터(알+혈청) 배양 → 알 설치(30분) → 유아기 부화(1시간) → 성체(야생)
@@ -5975,7 +6012,7 @@ window.__dino = {
           const onlineUi = net.status === 'online' && net.connected === true && dom.multiStatus.textContent === `방 ${roomCode} · 1명 접속`
             && dom.multiDot.classList.contains('online') && dom.btnMultiHud.classList.contains('live');
           link = dom.multiLink.value || '';
-          const linkOk = link.includes('v=20261226c') && link.includes(`room=${roomCode}`) && link === inviteLink(roomCode) && /^https?:\/\//.test(link);
+          const linkOk = link.includes('v=20261226d') && link.includes(`room=${roomCode}`) && link === inviteLink(roomCode) && /^https?:\/\//.test(link);
           const copyBtnOk = !!dom.multiCopy && /링크 복사/.test(dom.multiCopy.textContent);
           const roomOk = codeShape && connectingUi && onlineUi && linkOk && copyBtnOk && net.name === '테스터';
           // 4) 같은 방에 친구가 들어온 상황(실제 MQTT PUBLISH 패킷을 소켓에 전달) → 2명 접속 · 배지 2 · 참가자 칩
@@ -6118,12 +6155,13 @@ window.__dino = {
           const byeOk = !!av2 && !remotes.has('peerb2') && av2.group.parent === null && net.peers.size === 0;
           // 같은 방 시작 지점: 친구 아바타가 있으면 그 곁에서 시작 · 없으면 방 코드로 정해지는 같은 야영지
           send('peerc3', { t: 'state', id: 'peerc3', name: '친구', x: px, y: heightAt(px, pz), z: pz, yaw: 0, anim: 'idle', heldItem: null, equip: {}, ridingSpecies: null, hp: 100 });
+          const campGone14 = () => !!world.camp && world.camp.children.length === 0 && world.campColliders.length === 0;
           const spBuddy = debug.newWorld(); tick(1 / 60, true);
-          const buddySpawnOk = !!spBuddy && !!spBuddy.nearBuddy && Math.hypot(player.pos.x - px, player.pos.z - pz) < 14;
+          const buddySpawnOk = !!spBuddy && !!spBuddy.nearBuddy && Math.hypot(player.pos.x - px, player.pos.z - pz) < 14 && campGone14();
           clearRemotes();
           const spR1 = debug.newWorld(), spR2 = debug.newWorld();
           const roomSpawnOk = !!spR1 && !!spR2 && spR1.mpRoom === 'TST1' && spR2.mpRoom === 'TST1'
-            && Math.abs(spR1.x - spR2.x) < 0.01 && Math.abs(spR1.z - spR2.z) < 0.01 && !spR1.nearBuddy;
+            && Math.abs(spR1.x - spR2.x) < 0.01 && Math.abs(spR1.z - spR2.z) < 0.01 && !spR1.nearBuddy && campGone14();
           // 보낼 로컬 state 필드
           const ls = localNetState();
           const stateOk = !!ls && ['name', 'x', 'y', 'z', 'yaw', 'anim', 'heldItem', 'equip', 'ridingSpecies', 'hp'].every((k) => k in ls)

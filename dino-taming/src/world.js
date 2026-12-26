@@ -1,8 +1,8 @@
 // DINO TAMER — 선사시대 오픈 월드 (초원·정글·화산·사막·설원·해변/바다 바이옴)
 // 20261216b: 월드 반경 140m → 800m (1,600m × 1,600m, 면적 약 32배) 대확장
-import THREE from './three.js?v=20261226c';
-import { clamp, lerp, smoothstep, mulberry32, rgb, mixRgb, TAU } from './util.js?v=20261226c';
-import { groundTexture, skyTexture, cloudTexture, glowTexture } from './textures.js?v=20261226c';
+import THREE from './three.js?v=20261226d';
+import { clamp, lerp, smoothstep, mulberry32, rgb, mixRgb, TAU } from './util.js?v=20261226d';
+import { groundTexture, skyTexture, cloudTexture, glowTexture } from './textures.js?v=20261226d';
 
 export const WORLD = {
   radius: 800,          // 대륙 반경 — 지름 1,600m (기존 280m의 약 5.7배)
@@ -17,7 +17,7 @@ export const WORLD = {
   jungle: { x: 350, z: 320, r: 265 },
   desert: { x: 10, z: -560, r: 200 },
   snow: { x: -480, z: 200, r: 265 },
-  camp: { x: 0, z: 4 },
+  camp: { x: 0, z: 4 }, // 20261226d: 시작 캠프 없음 — 중앙 평원 좌표 기준점(기존 이름 유지)
 };
 
 // 강 경로 — 설원 고원(-365,130)에서 초원을 구불구불 가로질러 바다(235,-130)로 합류
@@ -849,105 +849,20 @@ export function buildWorld(scene) {
     root.add(s); dust.push(s);
   }
 
-  // 야영지 — 20261218a: 랜덤 스폰 지점으로 통째로 옮길 수 있게 로컬 좌표 기준으로 배치
+  // 20261226d: 시작 캠프(야영지) 제거 — 텐트·모닥불·상자·통·깃발과 그 충돌체를 만들지 않는다.
+  //   처음 시작하면 나무·바위·채집물·공룡·친구만 있는 순수 야생에서 출발한다.
+  //   world.camp(빈 그룹)·world.campColliders(빈 배열)·moveCamp(no-op)는 기존 호출부 호환용으로만 남긴다.
   const camp = new THREE.Group();
+  camp.name = 'camp-removed';
   root.add(camp);
-  const campItems = [];
-  // 20261225b: 단단한 장애물 충돌 목록 — 정적 소품(scatter·바위)은 colliders, 야영지 소품은 campColliders(이동 시 함께 갱신)
+  // 20261225b: 단단한 장애물 충돌 목록 — 정적 소품(scatter·바위)은 colliders에 등록
   const colliders = [];
   const campColliders = [];
-  const addCampCollider = (lx, lz, r, kind) => {
-    const c = { x: lx, z: lz, r, kind: kind || 'camp', active: true, camp: true, lx, lz };
-    campColliders.push(c); colliders.push(c);
-    return c;
-  };
-  const place = (obj, x, z, ry = 0, yOff = 0) => {
-    campItems.push({ obj, lx: x, lz: z, ry, yOff });
-    obj.position.set(x, heightAt(x, z) + yOff, z);
-    obj.rotation.y = ry;
-    camp.add(obj);
-    return obj;
-  };
-  {
-    const t = new THREE.Group();
-    const tentM = new THREE.MeshStandardMaterial({ color: 0xd8c498, roughness: 0.9, flatShading: true });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(2.9, 1.5, 2.9), tentM);
-    body.position.y = 0.75; t.add(body);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.15, 2.0), tentM);
-    roof.position.y = 1.95; t.add(roof);
-    const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.45, 2.2), new THREE.MeshStandardMaterial({ color: 0xc8b283, roughness: 0.9, flatShading: true }));
-    ridge.position.y = 2.68; t.add(ridge);
-    const door = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.25, 0.08), new THREE.MeshStandardMaterial({ color: 0x4a3826, roughness: 1, flatShading: true }));
-    door.position.set(0, 0.66, 1.47); t.add(door);
-    const pole = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.9, 0.1), new THREE.MeshStandardMaterial({ color: 0x6a4f30, flatShading: true }));
-    pole.position.y = 3.15; t.add(pole);
-    place(t, 4.6, -3.2, -0.5);
-  }
-  {
-    const t = new THREE.Group();
-    const tentM2 = new THREE.MeshStandardMaterial({ color: 0xa6532f, roughness: 0.9, flatShading: true });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.25, 2.4), tentM2);
-    body.position.y = 0.62; t.add(body);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.95, 1.6), tentM2);
-    roof.position.y = 1.6; t.add(roof);
-    place(t, -5.2, -2.4, 0.7);
-  }
-  const fire = new THREE.Group();
-  {
-    const stoneM = ROCK_MATS.gray;
-    for (let i = 0; i < 7; i++) {
-      const a = (i / 7) * TAU;
-      const st = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.26, 0.34), stoneM);
-      st.position.set(Math.cos(a) * 0.72, 0.12, Math.sin(a) * 0.72);
-      st.rotation.y = rng() * 3;
-      fire.add(st);
-    }
-    const logM = new THREE.MeshStandardMaterial({ color: 0x5a3f26, roughness: 1, flatShading: true });
-    for (let i = 0; i < 3; i++) {
-      const log = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.17, 0.17), logM);
-      log.rotation.z = -0.35; log.rotation.y = i * 2.1; log.position.y = 0.14;
-      fire.add(log);
-    }
-    const flame = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.95, 7), new THREE.MeshBasicMaterial({ color: 0xff8a24, toneMapped: false, transparent: true, opacity: 0.92 }));
-    flame.position.y = 0.62; fire.add(flame);
-    const flame2 = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.62, 6), new THREE.MeshBasicMaterial({ color: 0xffe27a, toneMapped: false }));
-    flame2.position.y = 0.52; fire.add(flame2);
-    fire.userData.flame = flame; fire.userData.flame2 = flame2;
-    const fl = new THREE.PointLight(0xffa040, 90, 22, 1.8);
-    fl.position.y = 1.2; fire.add(fl);
-    fire.userData.light = fl;
-    place(fire, 0.2, -1.4, 0);
-  }
-  {
-    const woodM = new THREE.MeshStandardMaterial({ color: 0x8a6438, roughness: 0.9 });
-    const crate = new THREE.Group();
-    for (let i = 0; i < 3; i++) {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 0.8), woodM);
-      b.position.set(i === 1 ? 0.85 : 0, i === 2 ? 1.6 : 0.4, 0);
-      crate.add(b);
-    }
-    place(crate, -2.8, 2.2, 0.4);
-    const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.95, 0.82), new THREE.MeshStandardMaterial({ color: 0x6e4c2c, roughness: 0.85, flatShading: true }));
-    barrel.position.y = 0.48; place(barrel, -1.5, 3.1, 0);
-  }
-  {
-    const fg = new THREE.Group();
-    const pole = new THREE.Mesh(new THREE.BoxGeometry(0.11, 4.2, 0.11), new THREE.MeshStandardMaterial({ color: 0x6a4f30, flatShading: true }));
-    pole.position.y = 2.1; fg.add(pole);
-    const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.85, 4, 1), new THREE.MeshStandardMaterial({ color: 0xe8762f, side: THREE.DoubleSide, roughness: 0.85 }));
-    flag.position.set(0.78, 3.6, 0); fg.add(flag);
-    place(fg, -6.6, 1.2, 0.3);
-  }
-  // 20261225b: 야영지 큰 소품만 충돌 — 텐트 2개·상자 더미·통·깃대 (모닥불은 밟고 지나갈 수 있게 제외)
-  addCampCollider(4.6, -3.2, 1.6, 'tent');
-  addCampCollider(-5.2, -2.4, 1.45, 'tent');
-  addCampCollider(-2.35, 2.2, 0.95, 'crate');
-  addCampCollider(-1.5, 3.1, 0.6, 'barrel');
-  addCampCollider(-6.6, 1.2, 0.25, 'flag');
+
 
   /* ── 식생·바위 배치 (확장 대륙용 · 공간 해시 배치 + 거리 컬링 + 정적 행렬 고정) ── */
   const props = [];
-  // 야영지를 옮길 때 그 자리 주변의 기존 소품(나무·바위 등)이 텐트와 겹치지 않게 숨긴다
+  // 스폰 지점 주변에 기존 대형 소품(나무·바위 등)이 겹쳐 서지 않게 잠시 숨긴다 (20261226d: 캠프는 없고, 시작 자리만 비워 둔다)
   function hidePropsNear(cx, cz, r = 13) {
     let n = 0;
     for (const p of props) {
@@ -957,15 +872,8 @@ export function buildWorld(scene) {
     }
     return n;
   }
-  // 야영지(모닥불·텐트·상자·깃발)를 (cx, cz) 기준으로 이동 — 로컬 좌표 유지, 각 소품 높이는 지형에 맞춤
-  function moveCamp(cx, cz) {
-    for (const it of campItems) {
-      const wx = cx + it.lx, wz = cz + it.lz;
-      it.obj.position.set(wx, heightAt(wx, wz) + it.yOff, wz);
-      it.obj.rotation.y = it.ry;
-    }
-    for (const c of campColliders) { c.x = cx + c.lx; c.z = cz + c.lz; }
-  }
+  // 20261226d: 캠프 제거 — 옮길 야영지 소품이 없어 no-op (호출부 호환용)
+  function moveCamp(cx, cz) { /* no camp to move */ }
   const PROP_CULL2 = 300 * 300; // 300m 밖 정적 소품은 숨겨 드로우콜 절약 (프러스텀 컬링과 이중)
   const freezeStatics = (obj) => { obj.traverse((o) => { o.updateMatrix(); o.matrixAutoUpdate = false; }); };
   const obstacles = [];
@@ -1116,12 +1024,6 @@ export function buildWorld(scene) {
       r.material.opacity = 0.34 * (1 - t);
       r.position.set(r.userData.x, WORLD.waterY + 0.06, r.userData.z);
     }
-    const fl = fire.userData;
-    const k = 0.85 + 0.25 * Math.sin(time * 13) + 0.12 * Math.sin(time * 23.7);
-    fl.flame.scale.set(k, 0.9 + 0.25 * Math.sin(time * 17), k);
-    fl.flame2.scale.set(1, 0.85 + 0.3 * Math.sin(time * 21 + 1), 1);
-    fl.light.intensity = 80 + 30 * Math.sin(time * 11) + 15 * Math.sin(time * 29);
-
     for (let i = 0; i < smokes.length; i++) {
       const s = smokes[i];
       const u = s.userData;
