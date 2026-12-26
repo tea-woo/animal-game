@@ -261,7 +261,7 @@ button { font-family: inherit; color: inherit; }
   padding: 3px 8px; border-radius: 9px; background: rgba(255, 255, 255, 0.07);
   border: 1px solid rgba(255, 255, 255, 0.13);
 }
-.craft-list { overflow-y: auto; padding: 6px 12px 6px; touch-action: pan-y; }
+.craft-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 6px 12px 8px; touch-action: pan-y; }
 .craft-item {
   display: flex; align-items: center; gap: 10px; padding: 9px 10px; margin-bottom: 7px;
   background: rgba(255, 255, 255, 0.055); border: 1px solid rgba(255, 255, 255, 0.11); border-radius: 13px;
@@ -284,15 +284,16 @@ button { font-family: inherit; color: inherit; }
 .craft-tip { padding: 2px 14px 14px; margin: 0; font-size: 11px; line-height: 1.5; color: rgba(255, 255, 255, 0.62); }
 /* ── 20261226f: 🔨 설치형 제작대 — 제작 패널 배너·잠금 행 ─────────── */
 .wb-banner {
-  position: sticky; top: -6px; z-index: 3;
-  margin: 6px 12px 8px; padding: 10px 12px; border-radius: 14px;
+  /* 20261226g: position: sticky → 일반 상단 카드. 목록과 함께 스크롤돼 화면을 반만 차지하지 않는다 (제작대 잠금 배너가 리스트 영역을 가리던 문제) */
+  position: relative;
+  margin: 0 0 8px; padding: 8px 10px; border-radius: 13px;
   border: 1px solid rgba(255, 255, 255, 0.14); background: linear-gradient(180deg, #1b2a1c, #16231a);
-  box-shadow: 0 8px 16px rgba(0, 0, 0, 0.38);
-  display: flex; flex-direction: column; gap: 8px;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.3);
+  display: flex; flex-direction: column; gap: 6px;
 }
-.wb-banner .wb-head { display: flex; flex-direction: column; gap: 2px; }
-.wb-banner .wb-head b { font-size: 13.5px; font-weight: 900; }
-.wb-banner .wb-head span { font-size: 11.5px; line-height: 1.4; color: rgba(255, 255, 255, 0.82); }
+.wb-banner .wb-head { display: flex; flex-direction: column; gap: 1px; }
+.wb-banner .wb-head b { font-size: 13px; font-weight: 900; }
+.wb-banner .wb-head span { font-size: 11px; line-height: 1.35; color: rgba(255, 255, 255, 0.82); }
 .wb-banner.locked { border-color: rgba(255, 170, 100, 0.55); background: linear-gradient(180deg, #33261a, #2a1f15); }
 .wb-banner.locked .wb-head b { color: #ffd7a8; }
 .wb-banner.unlocked { border-color: rgba(140, 220, 130, 0.5); background: linear-gradient(180deg, #1c2c1a, #16241a); }
@@ -358,13 +359,13 @@ button { font-family: inherit; color: inherit; }
 #craft-panel {
   position: absolute; inset: 0; z-index: 44; display: flex; align-items: center; justify-content: center;
   padding: 12px; background: rgba(4, 8, 5, 0.62); backdrop-filter: blur(6px);
-  pointer-events: auto; touch-action: none;
+  pointer-events: auto; touch-action: manipulation;
 }
 #craft-panel.hidden { display: none; }
 #party-panel {
   position: absolute; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center;
   padding: 12px; background: rgba(4, 8, 5, 0.62); backdrop-filter: blur(6px);
-  pointer-events: auto; touch-action: none;
+  pointer-events: auto; touch-action: manipulation;
 }
 .panel-box {
   width: min(560px, 100%); max-height: 88vh; display: flex; flex-direction: column;
@@ -573,7 +574,7 @@ button { font-family: inherit; color: inherit; }
 #interact {
   position: absolute; inset: 0; z-index: 45; display: flex; align-items: center; justify-content: center;
   padding: 14px; background: radial-gradient(ellipse at center, rgba(4, 10, 6, 0.35), rgba(4, 8, 5, 0.66));
-  backdrop-filter: blur(4px); pointer-events: auto; touch-action: none;
+  backdrop-filter: blur(4px); pointer-events: auto; touch-action: manipulation;
 }
 .ip-box {
   width: min(380px, 100%); max-height: 90vh; overflow-y: auto; touch-action: pan-y;
@@ -693,7 +694,7 @@ button { font-family: inherit; color: inherit; }
 .craft-item .ci-acts button { border-radius: 9px; border: 1px solid rgba(255,255,255,0.22); background: rgba(255,255,255,0.12); color: #f4eed8; font-size: 11px; font-weight: 800; padding: 5px 8px; }
 .craft-item .ci-acts button:active { transform: scale(0.95); }
 /* ── 20261226f: 🎒 가방·장비 탭 — 마인크래프트풍 5열 칸 그리드 + 오른쪽 세로 장비 5칸 ── */
-.bag-list { padding: 4px 10px 10px; overflow-y: auto; touch-action: pan-y; -webkit-overflow-scrolling: touch; flex: 1 1 auto; min-height: 0; }
+.bag-list { padding: 4px 10px 10px; overflow-y: auto; touch-action: pan-y; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; flex: 1 1 auto; min-height: 0; }
 .bag-list.hidden { display: none; }
 .bag-meta { margin: 2px 4px 6px; padding: 6px 10px; border-radius: 10px; background: rgba(255, 217, 138, 0.14); color: #fff3d0; font-size: 12px; font-weight: 800; }
 .bag-main { display: flex; align-items: flex-start; gap: 8px; width: 100%; max-width: 390px; margin: 0 auto; }
@@ -778,6 +779,15 @@ button { font-family: inherit; color: inherit; }
 .bag-selbar .bsb-hint { font-size: 11px; color: rgba(255, 255, 255, 0.68); line-height: 1.4; }
 .bag-empty { padding: 12px; text-align: center; font-size: 12px; color: #d8d2bc; opacity: 0.85; }
 @media (orientation: landscape) and (max-height: 520px) {
+  /* 20261226g: 가로 모드(844×390)에서는 제작대 안내 배너가 목록 높이(235px)의 절반을 넘게 차지하지 않도록 한 줄 머리글 + 컴팩트 */
+  .wb-banner { margin: 0 0 6px; padding: 6px 8px; gap: 4px; border-radius: 11px; }
+  .wb-banner .wb-head { flex-direction: row; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .wb-banner .wb-head b { font-size: 12px; white-space: nowrap; }
+  .wb-banner .wb-head span { font-size: 10.5px; line-height: 1.3; }
+  .wb-banner .wb-make { padding: 6px 8px; }
+  .wb-banner .wb-make .ci-nm span { display: none; }
+  .wb-banner .wb-make .ci-em { font-size: 20px; width: 26px; }
+  .craft-list { padding: 4px 10px 6px; }
   /* 20261226f: 가로 모드(844×390)는 세로 공간이 좁아 — 도움말 배너를 접고 가방 그리드·장비 5칸·선택 바를 컴팩트하게 */
   .craft-tip { display: none; }
   .bag-meta { margin: 0 4px 4px; padding: 4px 8px; font-size: 11px; }
@@ -799,7 +809,7 @@ button { font-family: inherit; color: inherit; }
   .bag-selbar .bsb-fix { font-size: 9.5px; }
 }
 /* 20261226b: 🧬 인큐베이터 탭 — 잠금 안내·부화/혈청 합성 목록 */
-.incubator-list { padding: 4px 12px 10px; max-height: 56vh; overflow-y: auto; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
+.incubator-list { flex: 1 1 auto; min-height: 0; padding: 4px 12px 10px; max-height: 56vh; overflow-y: auto; touch-action: pan-y; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 .incubator-list.hidden { display: none; }
 .inc-head { margin: 4px 2px 8px; padding: 8px 10px; border-radius: 11px; background: rgba(127, 174, 69, 0.2); border: 1px solid rgba(190, 240, 140, 0.32); color: #eaf6d6; font-size: 12px; font-weight: 800; line-height: 1.45; }
 .inc-lock { text-align: center; padding: 22px 14px 18px; border: 1px dashed rgba(255, 255, 255, 0.24); border-radius: 14px; background: rgba(255, 255, 255, 0.04); }
@@ -877,7 +887,7 @@ button { font-family: inherit; color: inherit; }
 #multi-panel {
   position: absolute; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center;
   padding: 12px; background: rgba(4, 8, 5, 0.66); backdrop-filter: blur(6px);
-  pointer-events: auto; touch-action: none;
+  pointer-events: auto; touch-action: manipulation;
 }
 #multi-panel.hidden { display: none; }
 .multi-box { width: min(470px, 100%); max-height: 90vh; }

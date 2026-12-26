@@ -1,17 +1,17 @@
 // DINO TAMER — 메인 게임 루프 (탐험·채집·길들이기·탑승·스킬·성격 AI·바이옴·해양)
-import THREE from './three.js?v=20261226f';
-import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261226f';
+import THREE from './three.js?v=20261226g';
+import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261226g';
 import {
   buildWorld, heightAt, biomeAt, WORLD, BIOMES, isDeepWater, riverDist, RIVER,
   makeCarrot, makeCabbage, makePumpkin, makeBerryBush, makeFernShoot, makeAvocado,
   makePine, makeBroadleaf, makePalm, makeDeadTree, makeRock, makeDinoEggNest, makeHybridEgg, makeWorkbench,
-} from './world.js?v=20261226f';
-import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261226f';
-import { buildDino } from './dinomodels.js?v=20261226f';
-import { buildExplorer, installZoomGuards } from './player.js?v=20261226f';
-import { Sfx } from './audio.js?v=20261226f';
-import { heartTexture, glowTexture } from './textures.js?v=20261226f';
-import { Net, BROKERS, TOPIC_ROOT, makeRoomCode, sanitizeRoom, isValidRoom, sanitizeName, roomFromUrl, inviteLink, colorForId, PEER_COLORS, APP_VERSION, NAME_MAX } from './net.js?v=20261226f';
+} from './world.js?v=20261226g';
+import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261226g';
+import { buildDino } from './dinomodels.js?v=20261226g';
+import { buildExplorer, installZoomGuards } from './player.js?v=20261226g';
+import { Sfx } from './audio.js?v=20261226g';
+import { heartTexture, glowTexture } from './textures.js?v=20261226g';
+import { Net, BROKERS, TOPIC_ROOT, makeRoomCode, sanitizeRoom, isValidRoom, sanitizeName, roomFromUrl, inviteLink, colorForId, PEER_COLORS, APP_VERSION, NAME_MAX } from './net.js?v=20261226g';
 
 /* ── 전역 상태 ───────────────────────────────────────── */
 let renderer, scene, camera, world, sfx, explorer;
@@ -4274,7 +4274,16 @@ function bindEvents() {
   document.addEventListener('gestureend', prevent, { passive: false });
   document.addEventListener('dblclick', prevent, { passive: false });
   document.addEventListener('contextmenu', prevent, { passive: false });
-  document.addEventListener('touchmove', (e) => { if (e.touches && e.touches.length > 1) e.preventDefault(); else if (!e.target.closest || !e.target.closest('#party-body, #start, #multi-panel')) e.preventDefault(); }, { passive: false });
+  // 20261226g: 📜 모달 안의 스크롤 영역에서 시작한 손가락 드래그는 preventDefault 하지 않는다.
+  //   (기존에는 #party-body·#start·#multi-panel만 통과시켜서 #craft-list·#bag-list·#incubator-list·.ip-box 안 터치 스크롤이 통째로 막혔다)
+  //   여러 손가락(핀치)과 게임 화면(#scene·HUD) 드래그는 그대로 차단한다.
+  const TOUCH_SCROLL_SEL = '#party-body, #start, #multi-panel, #craft-list, #bag-list, #incubator-list, .ip-box, .multi-body';
+  document.addEventListener('touchmove', (e) => {
+    if (e.touches && e.touches.length > 1) { e.preventDefault(); return; }
+    const t = e.target;
+    if (t && t.closest && t.closest(TOUCH_SCROLL_SEL)) return;
+    e.preventDefault();
+  }, { passive: false });
   window.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
   // Safari 제스처 — 멀티터치(핀치) 차단
   document.addEventListener('touchstart', (e) => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
@@ -6601,6 +6610,103 @@ window.__dino = {
           && nearUnlockOk && nearCraftOk && tapHitOk && tapUnlockOk && tapCraftOk && saveOk && restoreOk && legacyOk && netSendOk && netRecvOk, infoW);
       }
       {
+        // 13c-3) 20261226g: 📜 제작·가방·인큐베이터 패널 안 목록 스크롤
+        //   — 전역 touchmove 차단 리스너가 모달 내부 스크롤을 defaultPrevented 하지 않고, 스크롤 컨테이너의 touch-action이 none이 아니며,
+        //     잠금/해금 제작 탭에서 목록이 실제로 맨 아래 레시피 카드까지 내려간다 (sticky 배너 제거로 배너가 목록을 가리지 않음)
+        debug.newWorld(); tick(1 / 60, true);
+        closeCraft(); clearPlacedWorkbenches();
+        const invKeepS = { ...player.inv }, craftKeepS = { ...app.craft }, tabKeepS = app.craftTab;
+        const fireTouchMove = (el) => {
+          let ev = null;
+          try {
+            if (typeof TouchEvent === 'function' && typeof Touch === 'function') {
+              const touch = new Touch({ identifier: 7, target: el, clientX: 40, clientY: 300 });
+              ev = new TouchEvent('touchmove', { bubbles: true, cancelable: true, touches: [touch], targetTouches: [touch], changedTouches: [touch] });
+            }
+          } catch { ev = null; }
+          if (!ev) { ev = new Event('touchmove', { bubbles: true, cancelable: true }); ev.touches = [{ identifier: 7, clientX: 40, clientY: 300 }]; }
+          el.dispatchEvent(ev);
+          return ev.defaultPrevented;
+        };
+        const canScrollToBottom = (list) => {
+          const scrollable = list.scrollHeight > list.clientHeight + 1;
+          list.scrollTop = 0;
+          const topMax = list.scrollHeight - list.clientHeight;
+          list.scrollTop = list.scrollHeight;
+          const after = list.scrollTop;
+          const lr = list.getBoundingClientRect();
+          const items = list.querySelectorAll('.craft-item');
+          const last = items[items.length - 1] || null;
+          const ir = last ? last.getBoundingClientRect() : null;
+          const lastVisible = !!ir && ir.bottom <= lr.bottom + 2 && ir.bottom > lr.top && ir.top >= lr.top - 6;
+          list.scrollTop = Math.floor(topMax / 2);
+          const mid = list.scrollTop;
+          list.scrollTop = after;
+          return { scrollable, topMax, after, mid, lastVisible };
+        };
+        let lockedOk = false, unlockedOk = false, bagOk = false, incOk = false, blockOk = false, infoS = '';
+        try {
+          // 1) 잠금 상태(제작대 없음) 제작 탭 — 배너가 첫 요소이고 목록이 맨 아래까지 스크롤된다
+          player.inv.wood = 0; player.inv.stone = 0;
+          app.craftBenchId = null;
+          openCraft('craft');
+          const CL = dom.craftList;
+          const taL = getComputedStyle(CL).touchAction;
+          const bannerL = CL.querySelector('.wb-banner.locked');
+          const firstIsBanner = !!bannerL && CL.firstElementChild === bannerL;
+          const stickyNow = bannerL ? getComputedStyle(bannerL).position : '';
+          const s1 = canScrollToBottom(CL);
+          const moveLocked = fireTouchMove(CL.querySelector('.craft-item') || CL);
+          const wheelLocked = (() => { const ev = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: 120 }); (CL.querySelector('.craft-item') || CL).dispatchEvent(ev); return ev.defaultPrevented; })();
+          lockedOk = !!bannerL && stickyNow !== 'sticky' && s1.scrollable && s1.after > 0 && s1.after >= s1.topMax - 2 && s1.mid > 0 && s1.lastVisible
+            && taL !== 'none' && /pan-y|manipulation|auto/.test(taL) && moveLocked === false && wheelLocked === false;
+          infoS += `locked{banner=${!!bannerL}/${stickyNow} scrollable=${s1.scrollable} max=${s1.topMax} after=${Math.round(s1.after)} mid=${Math.round(s1.mid)} lastInView=${s1.lastVisible} ta=${taL} movePrevented=${moveLocked} wheelPrevented=${wheelLocked}} `;
+          closeCraft();
+          // 2) 해금 상태(가까이 제작대 설치) 제작 탭
+          const wbS = benchNearForTest();
+          openCraft('craft');
+          const bannerU = CL.querySelector('.wb-banner.unlocked');
+          const taU = getComputedStyle(CL).touchAction;
+          const s2 = canScrollToBottom(CL);
+          const moveUnlocked = fireTouchMove(CL.querySelector('.craft-item') || CL);
+          unlockedOk = !!wbS && !!bannerU && s2.scrollable && s2.after > 0 && s2.after >= s2.topMax - 2 && s2.mid > 0 && s2.lastVisible && taU !== 'none' && moveUnlocked === false;
+          infoS += `unlocked{banner=${!!bannerU} scrollable=${s2.scrollable} max=${s2.topMax} after=${Math.round(s2.after)} lastInView=${s2.lastVisible} ta=${taU} movePrevented=${moveUnlocked}} `;
+          closeCraft();
+          // 3) 가방 탭 — touch-action pan-y + 터치 드래그 통과 + 넘치면 맨 아래까지 이동
+          openCraft('bag');
+          const BL = dom.bagList;
+          const taB = getComputedStyle(BL).touchAction, ovB = getComputedStyle(BL).overflowY;
+          const bScrollable = BL.scrollHeight > BL.clientHeight + 1;
+          BL.scrollTop = 0; BL.scrollTop = BL.scrollHeight;
+          const bAfter = BL.scrollTop;
+          const moveBag = fireTouchMove(BL.querySelector('.bag-cell') || BL);
+          bagOk = taB !== 'none' && /auto|scroll/.test(ovB) && /pan-y|manipulation|auto/.test(taB) && moveBag === false && (!bScrollable || bAfter > 0);
+          infoS += `bag{scrollable=${bScrollable} sch=${BL.scrollHeight}/${BL.clientHeight} after=${Math.round(bAfter)} ta=${taB} movePrevented=${moveBag}} `;
+          closeCraft();
+          // 4) 인큐베이터 탭 — touch-action pan-y + 터치 드래그 통과
+          openCraft('incubator');
+          const IL = dom.incubatorList;
+          const taI = getComputedStyle(IL).touchAction, ovI = getComputedStyle(IL).overflowY;
+          const iScrollable = IL.scrollHeight > IL.clientHeight + 1;
+          IL.scrollTop = 0; IL.scrollTop = IL.scrollHeight;
+          const iAfter = IL.scrollTop;
+          const moveInc = fireTouchMove(IL.firstElementChild || IL);
+          incOk = taI !== 'none' && /auto|scroll/.test(ovI) && /pan-y|manipulation|auto/.test(taI) && moveInc === false && (!iScrollable || iAfter > 0);
+          infoS += `inc{scrollable=${iScrollable} sch=${IL.scrollHeight}/${IL.clientHeight} after=${Math.round(iAfter)} ta=${taI} movePrevented=${moveInc}} `;
+          closeCraft();
+          // 5) 게임 화면(#scene) 터치 드래그는 여전히 차단된다
+          blockOk = fireTouchMove(dom.scene) === true;
+          infoS += `sceneBlocked=${blockOk}`;
+        } catch (err) {
+          infoS += ' exception ' + ((err && err.message) || err);
+        } finally {
+          closeCraft(); clearPlacedWorkbenches();
+          player.inv = invKeepS; app.craft = craftKeepS; app.craftTab = tabKeepS;
+          renderHotbar(); updateInvHUD();
+        }
+        chk('craft-panel-scroll', lockedOk && unlockedOk && bagOk && incOk && blockOk, infoS);
+      }
+      {
         // 13d) 20261226b: 안장 티어(1~4) — 강한 공룡일수록 더 멋있는 안장 (하이브리드는 항상 4)
         const tierOf = (id) => { try { const r = buildDino(id); return (r.saddle && r.saddle.userData && r.saddle.userData.saddleTier) || r.saddleTier || 0; } catch { return -1; } };
         const tComp = tierOf('compy'), tRaptor = tierOf('raptor'), tTrike = tierOf('trike'), tAnky = tierOf('anky'), tRex = tierOf('rex'), tIndo = tierOf('indominus');
@@ -6732,7 +6838,7 @@ window.__dino = {
           const onlineUi = net.status === 'online' && net.connected === true && dom.multiStatus.textContent === `방 ${roomCode} · 1명 접속`
             && dom.multiDot.classList.contains('online') && dom.btnMultiHud.classList.contains('live');
           link = dom.multiLink.value || '';
-          const linkOk = link.includes('v=20261226f') && link.includes(`room=${roomCode}`) && link === inviteLink(roomCode) && /^https?:\/\//.test(link);
+          const linkOk = link.includes(`v=${APP_VERSION}`) && link.includes(`room=${roomCode}`) && link === inviteLink(roomCode) && /^https?:\/\//.test(link); // 20261226g: 버전 문자열 하드코딩 제거 — APP_VERSION을 따라간다
           const copyBtnOk = !!dom.multiCopy && /링크 복사/.test(dom.multiCopy.textContent);
           const roomOk = codeShape && connectingUi && onlineUi && linkOk && copyBtnOk && net.name === '테스터';
           // 4) 같은 방에 친구가 들어온 상황(실제 MQTT PUBLISH 패킷을 소켓에 전달) → 2명 접속 · 배지 2 · 참가자 칩
