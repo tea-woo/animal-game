@@ -1,7 +1,8 @@
 // DINO TAMER — 공룡 54종 3D 모델 & 절차적 애니메이션
-import THREE from './three.js?v=20261226a';
-import { skinTexture } from './textures.js?v=20261226a';
-import { clamp, lerp, smoothstep, rgb, mixRgb, TAU } from './util.js?v=20261226a';
+import THREE from './three.js?v=20261226b';
+import { skinTexture } from './textures.js?v=20261226b';
+import { clamp, lerp, smoothstep, rgb, mixRgb, TAU } from './util.js?v=20261226b';
+import { SPECIES } from './species.js?v=20261226b';
 
 /* ── 공용 머티리얼·지오메트리 헬퍼 ─────────────────── */
 const vcolMats = {}, colMats = {}, plainMats = {};
@@ -3422,17 +3423,36 @@ function mergeRig(group) {
   for (const g of groups) mergeChildren(g);
 }
 
+// 20261226b: 안장 티어(1~4) — 공룡의 강함(HP·공격력)에 따라, 하이브리드는 무조건 최상급 티어 4
+const SADDLE_TIER4_IDS = new Set(['indominus', 'indoraptor', 'scorpios']);
+export function saddleTierFor(id) {
+  const sp = SPECIES[id];
+  if (!sp) return 1;
+  if (SADDLE_TIER4_IDS.has(id)) return 4;
+  const score = sp.hp + sp.dmg * 6;
+  if (score >= 520) return 4;
+  if (score >= 360) return 3;
+  if (score >= 230) return 2;
+  return 1;
+}
+
 // 20261225a: 안장·하네스 — 탑승/안장 착용 시 공룡 등에 가죽 안장과 배·꼬리 스트랩을 보여 준다 (기본 숨김)
+// 20261226b: 강한 공룡일수록 4단계로 점점 화려해지는 블록 안장
+//   티어1 기본 가죽 / 티어2 짙은 가죽·옆구리 가방·은색 버클·이중 스트랩 / 티어3 철제 장갑판·등 스파이크·붉은 천 / 티어4 흑요석·금테·방패 플레이트·발광 코어·크레스트 깃발
 function attachSaddle(rig) {
   const seat = rig.seat || { x: 0, y: rig.height * 0.62, z: 0 };
   const hint = rig.saddleHint || { halfW: rig.radius * 0.55, topY: seat.y, bottomY: Math.max(0.3, seat.y - rig.height * 0.45) };
   const k = clamp(rig.radius * 0.55, 0.34, 1.35);
+  const tier = saddleTierFor(rig.speciesId);
   const g = new THREE.Group();
   g.name = 'saddle';
   g.position.set(seat.x || 0, seat.y, seat.z || 0);
-  const leather = plainMat(0x8a5226, { roughness: 0.82 });
-  const dark = plainMat(0x4e2e14, { roughness: 0.86 });
-  const light = plainMat(0xc08a4a, { roughness: 0.72 });
+  g.userData.saddleTier = tier;
+  rig.saddleTier = tier;
+  const leather = plainMat(tier === 1 ? 0x8a5226 : tier === 2 ? 0x6b3c1c : tier === 3 ? 0x3c3a40 : 0x23202a, { roughness: 0.82 });
+  const dark = plainMat(tier === 1 ? 0x4e2e14 : tier === 2 ? 0x3c2410 : tier === 3 ? 0x26252b : 0x141218, { roughness: 0.86 });
+  const light = tier === 4 ? plainMat(0xd4a437, { roughness: 0.32, metalness: 0.7, emissive: 0x5a3d0a, emissiveIntensity: 0.4 })
+    : plainMat(tier === 1 ? 0xc08a4a : tier === 2 ? 0x9a6a36 : 0x6a7078, { roughness: tier === 3 ? 0.42 : 0.72, metalness: tier === 3 ? 0.45 : 0 });
   const add = (geo, mat, x, y, z) => addMesh(g, geo, mat, x, y, z);
   // 깔개 + 가죽 안장 시트 + 앞뒤 단단한 가방(폼멜·캔틀)
   add(new THREE.BoxGeometry(0.8 * k, 0.07 * k, 1.05 * k), light, 0, -0.07 * k, 0);
@@ -3453,6 +3473,63 @@ function attachSaddle(rig) {
   const tailZ = -Math.max(0.62 * k, 0.5);
   add(new THREE.BoxGeometry(0.52 * k, 0.1 * k, 0.14 * k), dark, 0, -0.2 * k, tailZ);
   for (const s of [1, -1]) add(new THREE.BoxGeometry(0.07 * k, 0.42 * k, 0.14 * k), dark, s * 0.26 * k, -0.4 * k, tailZ);
+
+  const silver = plainMat(0xc9d0d8, { roughness: 0.3, metalness: 0.75 });
+  const ironPlate = plainMat(tier === 3 ? 0x7c848e : 0x3a3d46, { roughness: 0.42, metalness: 0.6 });
+  const gold = plainMat(0xd4a437, { roughness: 0.28, metalness: 0.72, emissive: 0x4a3308, emissiveIntensity: 0.35 });
+  const obsidian = plainMat(0x17151d, { roughness: 0.26, metalness: 0.45 });
+  const redCloth = plainMat(0xb2322a, { roughness: 0.82 });
+  const energy = plainMat(0x7fe8ff, { roughness: 0.2, emissive: 0x4fd2ff, emissiveIntensity: 1.5 });
+
+  if (tier >= 2) {
+    // 티어2+: 옆구리 가방 2개 + 은색 버클 + 이중 스트랩
+    for (const s of [1, -1]) {
+      add(new THREE.BoxGeometry(0.24 * k, 0.3 * k, 0.34 * k), leather, s * (hw + 0.13 * k), strapMidY * 0.52, 0.02 * k);
+      add(new THREE.BoxGeometry(0.26 * k, 0.09 * k, 0.36 * k), dark, s * (hw + 0.13 * k), strapMidY * 0.52 + 0.17 * k, 0.02 * k);
+      add(new THREE.BoxGeometry(0.05 * k, 0.1 * k, 0.14 * k), silver, s * (hw + 0.015 * k), strapMidY + 0.2 * k, 0.2 * k);
+      add(new THREE.BoxGeometry(0.06 * k, strapH * 0.8, 0.12 * k), dark, s * hw, strapMidY - 0.02 * k, 0.02 * k);
+    }
+  }
+  if (tier >= 3) {
+    // 티어3+: 철제/다크메탈 장갑판 + 등 뒤 보호 가드·스파이크 + 붉은 천 장식
+    add(new THREE.BoxGeometry(0.7 * k, 0.08 * k, 0.5 * k), ironPlate, 0, 0.11 * k, 0);
+    add(new THREE.BoxGeometry(0.66 * k, 0.1 * k, 0.18 * k), ironPlate, 0, 0.15 * k, -0.36 * k);
+    for (const s of [1, -1]) {
+      add(new THREE.BoxGeometry(0.1 * k, 0.34 * k, 0.5 * k), ironPlate, s * 0.36 * k, -0.02 * k, 0);
+      for (let i = 0; i < 3; i++) {
+        const sp = add(new THREE.ConeGeometry(0.09 * k, 0.3 * k, 4), ironPlate, 0, 0.14 * k, (-0.56 - i * 0.16) * k);
+        sp.rotation.x = -0.35;
+      }
+    }
+    const cl1 = add(new THREE.BoxGeometry(0.36 * k, 0.06 * k, 0.46 * k), redCloth, 0, -0.02 * k, -0.72 * k); cl1.rotation.x = 0.5;
+    const cl2 = add(new THREE.BoxGeometry(0.3 * k, 0.05 * k, 0.3 * k), redCloth, 0, -0.22 * k, -0.95 * k); cl2.rotation.x = 0.95;
+  }
+  if (tier >= 4) {
+    // 티어4(최강·하이브리드): 흑요석 + 금색 림 트림 + 옆구리 방패 플레이트 + 발광 에너지 코어 + 등 뒤 크레스트 깃발
+    for (const s of [1, -1]) add(new THREE.BoxGeometry(0.06 * k, 0.1 * k, 0.92 * k), gold, s * 0.42 * k, 0.08 * k, 0);
+    add(new THREE.BoxGeometry(0.74 * k, 0.09 * k, 0.07 * k), gold, 0, 0.1 * k, 0.48 * k);
+    add(new THREE.BoxGeometry(0.74 * k, 0.09 * k, 0.07 * k), gold, 0, 0.11 * k, -0.48 * k);
+    for (const s of [1, -1]) {
+      add(new THREE.BoxGeometry(0.1 * k, 0.42 * k, 0.62 * k), obsidian, s * (hw + 0.11 * k), strapMidY * 0.72, 0);
+      add(new THREE.BoxGeometry(0.055 * k, 0.5 * k, 0.7 * k), gold, s * (hw + 0.17 * k), strapMidY * 0.72, 0);
+      add(new THREE.BoxGeometry(0.07 * k, 0.2 * k, 0.2 * k), gold, s * (hw + 0.06 * k), strapMidY + 0.3 * k, 0.32 * k);
+    }
+    // 발광 에너지 코어
+    add(new THREE.BoxGeometry(0.34 * k, 0.16 * k, 0.2 * k), obsidian, 0, 0.22 * k, -0.3 * k);
+    add(new THREE.BoxGeometry(0.22 * k, 0.1 * k, 0.22 * k), energy, 0, 0.26 * k, -0.3 * k);
+    // 등 뒤 뾰족 크레스트 깃발 5개 (흑요석·금 교차)
+    for (let i = 0; i < 5; i++) {
+      const zz = (-0.56 - i * 0.15) * k;
+      const hh = (0.52 - i * 0.05) * k;
+      const crest = add(new THREE.ConeGeometry(0.075 * k, hh, 4), i % 2 ? gold : obsidian, 0, 0.16 * k + hh * 0.42, zz);
+      crest.rotation.x = -0.42;
+    }
+    // 좌우 깃발 장식
+    for (const s of [1, -1]) {
+      const flag = add(new THREE.BoxGeometry(0.05 * k, 0.24 * k, 0.44 * k), redCloth, s * 0.5 * k, 0.16 * k, -0.66 * k); flag.rotation.x = 0.35;
+      add(new THREE.BoxGeometry(0.06 * k, 0.06 * k, 0.48 * k), gold, s * 0.5 * k, 0.28 * k, -0.66 * k);
+    }
+  }
   g.visible = false;
   rig.group.add(g);
   rig.saddle = g;

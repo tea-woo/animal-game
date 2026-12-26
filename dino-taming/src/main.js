@@ -1,16 +1,16 @@
 // DINO TAMER — 메인 게임 루프 (탐험·채집·길들이기·탑승·스킬·성격 AI·바이옴·해양)
-import THREE from './three.js?v=20261226a';
-import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261226a';
+import THREE from './three.js?v=20261226b';
+import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261226b';
 import {
   buildWorld, heightAt, biomeAt, WORLD, BIOMES, isDeepWater, riverDist, RIVER,
   makeCarrot, makeCabbage, makePumpkin, makeBerryBush, makeFernShoot, makeAvocado,
-  makePine, makeBroadleaf, makePalm, makeDeadTree, makeRock,
-} from './world.js?v=20261226a';
-import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261226a';
-import { buildDino } from './dinomodels.js?v=20261226a';
-import { buildExplorer, installZoomGuards } from './player.js?v=20261226a';
-import { Sfx } from './audio.js?v=20261226a';
-import { heartTexture, glowTexture } from './textures.js?v=20261226a';
+  makePine, makeBroadleaf, makePalm, makeDeadTree, makeRock, makeDinoEggNest, makeHybridEgg,
+} from './world.js?v=20261226b';
+import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261226b';
+import { buildDino } from './dinomodels.js?v=20261226b';
+import { buildExplorer, installZoomGuards } from './player.js?v=20261226b';
+import { Sfx } from './audio.js?v=20261226b';
+import { heartTexture, glowTexture } from './textures.js?v=20261226b';
 
 /* ── 전역 상태 ───────────────────────────────────────── */
 let renderer, scene, camera, world, sfx, explorer;
@@ -19,7 +19,7 @@ const app = {
   biome: BIOMES.plains, biomeId: 'plains', biomeT: 0,
   camYaw: Math.PI, camPitch: 0.27, camFollowPause: 0, shake: 0,
   skillCd: {}, lastSkill: null, best: {}, partyPanelOpen: false, toastT: 0, debugInput: null,
-  craftOpen: false, craftTab: 'craft', craft: { saddle: 0, axe: 0 }, hintT: 0,
+  craftOpen: false, craftTab: 'craft', craft: { saddle: 0, axe: 0, incubator: 0 }, hintT: 0,
   // 20261218a: 매 게임 랜덤 스폰 지점 · 월드 자동 저장
   spawn: { x: 0, z: 0, zone: 'camp', biome: 'plains' }, saveT: 0, lastSaveAt: 0,
 };
@@ -31,14 +31,14 @@ const INITIAL_HOTBAR = ['stone'];
 const player = {
   pos: new THREE.Vector3(0, heightAt(0, 6), 6), yaw: Math.PI, hp: 100, maxHp: 100,
   riding: null, boat: null, flying: false, alt: 0, swim: false, gait: 0, stepT: 0, dustT: 0, sprinting: false,
-  inv: { ...START_INV }, selFood: 'meat', heldItem: null,
+  inv: { ...START_INV }, selFood: 'meat', heldItem: null, incubating: null,
   equip: { helm: null, chest: null, boots: null, pack: null },
   hotbar: [...INITIAL_HOTBAR],
   dashT: 0, dashSpeed: 0, dashHit: null, dashDmg: 0, dashCd: 0, dashKnock: 0, dashStun: 0,
   areaHitAt: 0, areaHit: null,
 };
 const wilds = [], party = [], foods = [], pickups = [], nodes = [], fx = [], floaters = [];
-const cooldowns = { attack: 0, bond: 0, food: 0, mount: 0, feed: 0 };
+const cooldowns = { attack: 0, bond: 0, food: 0, mount: 0, feed: 0, serum: 0 };
 let focus = null;
 const input = { joyActive: false, joyId: null, jx: 0, jy: 0, up: false, down: false, sprintBtn: false, sprintKey: false, keys: {} };
 // 확장 대륙(1,600m)에 맞춘 이동 밸런스 상수
@@ -204,8 +204,9 @@ const rideCollR = (e) => clamp(e.radius * 0.6, 0.7, 2.4);
 function xpNeed(lv) { return 30 + (lv - 1) * 20; }
 // 길들이기 가능 조건: 야생 공룡을 HP 80% 이하로 약화시켜야 함 (기절·기력 소진 상태 포함)
 const TAME_HP_RATIO = 0.8;
-function canTameNow(e) { return !!e && (e.tamed || e.exhausted || e.hp <= e.maxHp * TAME_HP_RATIO + 1e-6); }
-function tameBlockedMsg(e) { return `먼저 공룡을 조금 때려서 약화시켜야 길들일 수 있어요! (현재 HP ${Math.round(e.hp / e.maxHp * 100)}%)`; }
+function canTameNow(e) { return !!e && e.stage !== 'baby' && (e.tamed || e.exhausted || e.hp <= e.maxHp * TAME_HP_RATIO + 1e-6); }
+function babyMsg(e) { return `🍼 유아기! 다 자라기까지 ${fmtRemain((e.adultAt || 0) - Date.now())} 남았어`; }
+function tameBlockedMsg(e) { if (e.stage === 'baby') return babyMsg(e); return `먼저 공룡을 조금 때려서 약화시켜야 길들일 수 있어요! (현재 HP ${Math.round(e.hp / e.maxHp * 100)}%)`; }
 function eMaxHp(e) { return Math.round(e.sp.hp * (1 + 0.15 * (e.level - 1))); }
 function eDmg(e) { return e.sp.dmg * Math.pow(1.12, e.level - 1); }
 function eSpd(e, base) { return base * (1 + 0.07 * (e.level - 1)); }
@@ -349,25 +350,30 @@ function syncEntity(e) {
   e.shadow.position.set(e.pos.x, gy, e.pos.z);
   const hAlt = e.water ? 0 : Math.max(0, e.pos.y - heightAt(e.pos.x, e.pos.z));
   const k = clamp(1 - hAlt / 42, 0.25, 1);
-  e.shadow.scale.setScalar(e.sp.radius * 1.45 * k);
+  const stSc = e.stage === 'baby' ? BABY_SCALE : 1; // 20261226b: 유아기 하이브리드는 그림자도 작게
+  e.shadow.scale.setScalar(e.sp.radius * 1.45 * k * stSc);
   e.shadow.material.opacity = 0.26 * k;
 }
 
 /* ── 야생 스폰 (1,600m 대륙 · 바이옴별 무리 배치) ─────── */
+// 20261226b: 하이브리드 공룡 — 야생에는 절대 스폰되지 않고, 🧬 인큐베이터 부화로만 얻는다
+const HYBRID_IDS = ['indominus', 'indoraptor', 'scorpios'];
+const HYBRID_SET = new Set(HYBRID_IDS);
   // 20261218a: 사용자 요청 "공룡들 조금만 스폰되게" — 151마리 → 54마리(약 36%)로 축소, 36종 모두 최소 1마리 유지
   // 20261225a: 쥬라기 공원·월드 신규 18종 추가 — 54종 전체 최소 1마리 보장, 기존 중복 4마리 정리 + 신규 18마리 = 총 68마리
 const SPAWN_PLAN = [
+  // 20261226b: 하이브리드 3종(indominus·indoraptor·scorpios)은 야생 스폰에서 제외 — 오직 인큐베이터 부화로만 얻는다 (도감·모델·탑승·셀프테스트 정의는 그대로 유지)
   // 초원 (20)
   ['raptor', 2, 'plains'], ['trike', 2, 'plains'], ['para', 2, 'plains'], ['pachy', 1, 'plains'],
   ['brachio', 1, 'plains'], ['allosaurus', 1, 'plains'], ['deinonychus', 1, 'plains'], ['compy', 2, 'plains'],
   ['styraco', 1, 'plains'], ['iguanodon', 1, 'plains'], ['diplo', 1, 'plains'],
   ['moros', 1, 'plains'], ['nasuto', 1, 'plains'], ['corytho', 1, 'plains'], ['mamenchi', 1, 'plains'], ['lystro', 1, 'plains'],
-  // 정글 (13)
+  // 정글 (12)
   ['stego', 2, 'jungle'], ['anky', 1, 'jungle'], ['dilo', 1, 'jungle'], ['baryonyx', 1, 'jungle'],
   ['giganotosaurus', 1, 'jungle'], ['apato', 1, 'jungle'],
-  ['indominus', 1, 'jungle'], ['cerato', 1, 'jungle'], ['dimetrodon', 1, 'jungle'], ['sinoceratops', 1, 'jungle'], ['microceratus', 1, 'jungle'], ['herrera', 1, 'jungle'],
-  // 화산 (6)
-  ['rex', 2, 'volcano'], ['spino', 1, 'volcano'], ['indoraptor', 1, 'volcano'], ['scorpios', 1, 'volcano'], ['stygimoloch', 1, 'volcano'],
+  ['cerato', 1, 'jungle'], ['dimetrodon', 1, 'jungle'], ['sinoceratops', 1, 'jungle'], ['microceratus', 1, 'jungle'], ['herrera', 1, 'jungle'],
+  // 화산 (4)
+  ['rex', 2, 'volcano'], ['spino', 1, 'volcano'], ['stygimoloch', 1, 'volcano'],
   // 사막 (10)
   ['carnotaurus', 2, 'desert'], ['pachy', 1, 'desert'], ['kentro', 1, 'desert'],
   ['euoplo', 1, 'desert'], ['galli', 1, 'desert'], ['oviraptor', 1, 'desert'], ['argentino', 1, 'desert'],
@@ -448,10 +454,11 @@ function spawnWilds() {
       wilds.push(e);
     }
   }
-  // 안전망: 모든 54종이 최소 1개체씩 존재하도록 보정
+  // 안전망: 야생 스폰 대상 51종(54종 중 하이브리드 3종 제외)이 최소 1개체씩 존재하도록 보정
   const have = new Set(wilds.map((w) => w.sp.id));
   for (const sp of SPECIES_LIST) {
     if (have.has(sp.id)) continue;
+    if (HYBRID_SET.has(sp.id)) continue; // 20261226b: 하이브리드 3종은 야생 스폰 제외 — 인큐베이터 부화 전용
     let x = 0, z = 0, alt = 0, fly = false;
     if (sp.water) {
       for (let t = 0; t < 60; t++) { const a = rand(TAU), r = rand(10, WORLD.ocean.deep - 30); x = WORLD.ocean.x + Math.cos(a) * r; z = WORLD.ocean.z + Math.sin(a) * r; if (isDeepWater(x, z)) break; }
@@ -489,6 +496,8 @@ const PICKUP_KINDS = {
   avocado: { icon: '🥑', name: '아보카도', add: 3, food: 'plant', make: makeAvocado },
   fish: { icon: '🐟', name: '생선', add: 2, food: 'fish', make: makeFishPickup },
   stone: { icon: '🪨', name: '돌', add: 1, res: 'stone', make: makeStonePickup },
+  // 20261226b: 자연 공룡알 둥지 — 자동 줍기 없음. 빈손으로 탭해야 egg_dino 를 준다 (한 번 주우면 2분 뒤 다시 생김)
+  egg_dino: { icon: '🥚', name: '공룡알', add: 1, res: 'egg_dino', make: makeDinoEggNest, noAuto: true, respawn: 120 },
 };
 // 주을 수 있는 작은 돌 (제작 재료)
 function makeStonePickup() {
@@ -503,12 +512,12 @@ function makeStonePickup() {
   return g;
 }
 const BIOME_PICKUPS = {
-  plains: [['carrot', 10], ['cabbage', 9], ['pumpkin', 7], ['berries', 7], ['fern', 5], ['avocado', 4]],
-  jungle: [['fern', 8], ['berries', 9], ['cabbage', 7], ['blueberry', 7], ['avocado', 7], ['pumpkin', 4]],
-  desert: [['pumpkin', 8], ['carrot', 7], ['avocado', 4]],
-  snow: [['cabbage', 8], ['carrot', 7], ['blueberry', 7], ['berries', 5]],
-  beach: [['avocado', 8], ['blueberry', 5], ['fern', 4], ['fish', 10]],
-  volcano: [['fern', 4], ['carrot', 4]],
+  plains: [['carrot', 10], ['cabbage', 9], ['pumpkin', 7], ['berries', 7], ['fern', 5], ['avocado', 4], ['egg_dino', 1]],
+  jungle: [['fern', 8], ['berries', 9], ['cabbage', 7], ['blueberry', 7], ['avocado', 7], ['pumpkin', 4], ['egg_dino', 1]],
+  desert: [['pumpkin', 8], ['carrot', 7], ['avocado', 4], ['egg_dino', 1]],
+  snow: [['cabbage', 8], ['carrot', 7], ['blueberry', 7], ['berries', 5], ['egg_dino', 1]],
+  beach: [['avocado', 8], ['blueberry', 5], ['fern', 4], ['fish', 10], ['egg_dino', 1]],
+  volcano: [['fern', 4], ['carrot', 4], ['egg_dino', 1]],
 };
 function initPickups() {
   const rng = () => Math.random();
@@ -544,8 +553,9 @@ function initPickups() {
     }
   }
   // 4개는 야영지 근처에 확실히 배치(시작하자마자 채집 가능) — 20261218a: 랜덤 스폰 지점 기준으로 옮길 수 있게 starter 표시
+  // 20261226b: 야영지 바로 옆에 공룡알 둥지 1개를 확실히 배치 — 빈손으로 탭해 바로 주울 수 있게
   const near = [['carrot', 5, 11], ['cabbage', -6, 10], ['pumpkin', 9, 3], ['avocado', -9, 16],
-    ['stone', 3, 9], ['stone', -4, 13], ['stone', 7, 16], ['stone', -7, 7], ['stone', 11, 12]];
+    ['egg_dino', -7, 6], ['stone', 3, 9], ['stone', -4, 13], ['stone', 7, 16], ['stone', -7, 7], ['stone', 11, 12]];
   for (const [kind, dx, dz] of near) {
     const p = findLandNear(dx, dz + 4, 10);
     const kd = PICKUP_KINDS[kind];
@@ -577,6 +587,7 @@ function updatePickups(dt) {
     p.mesh.rotation.z = Math.sin(app.time * 1.6 + p.phase) * 0.05;
     p.mesh.position.y = p.y + 0.02 + Math.sin(app.time * 2 + p.phase) * 0.03;
     if (player.riding || app.screen !== 'play') continue;
+    if (PICKUP_KINDS[p.kind] && PICKUP_KINDS[p.kind].noAuto) continue; // 20261226b: 공룡알 둥지는 빈손으로 탭해야 획득
     if (d < 2.3 && Math.abs(p.y - player.pos.y) < 4) collected = collected || p;
   }
   if (collected) collectPickup(collected);
@@ -586,11 +597,13 @@ function collectPickup(p) {
   const kd = PICKUP_KINDS[p.kind];
   const key = kd.res || kd.food || 'plant';
   if (!addInv(key, kd.add)) return false;
-  p.active = false; p.mesh.visible = false; p.respawnT = 42;
+  p.active = false; p.mesh.visible = false; p.respawnT = kd.respawn || 42;
   spawnFloat(player.pos.x, player.pos.y + 2.0, player.pos.z, `+${kd.add} ${kd.icon} ${kd.name}`, 'tame');
+  if (p.kind === 'egg_dino') toast('🥚 공룡알을 주웠어! 🧬 인큐베이터에서 🧪 혈청과 함께 배양해 보세요', 2.6);
   sfx.bond();
   updateInvHUD();
   if (app.craftOpen) renderCraft();
+  if (p.kind === 'egg_dino') saveWorld('egg-pickup');
   return true;
 }
 
@@ -622,11 +635,14 @@ function initNodes() {
     const colR = kind === 'rock'
       ? Math.min(2.8, ((g.userData && g.userData.colliderR) || 1.2) * (g.scale.x || 1))
       : 0.66;
-    nodes.push({
+    const nodeObj = {
       kind, def, group: g, x, z, pos: new THREE.Vector3(x, y, z), hp: def.hp, maxHp: def.hp,
       radius: def.radius, hOff: def.hOff, alive: true, respawnT: 0, shakeT: 0, colR,
       starter: !!opts.starter, ox: opts.ox || 0, oz: opts.oz || 0,
-    });
+    };
+    // 20261226b: 줄기·잎·바위 블록 클러스터 어느 메쉬를 탭해도 해당 노드로 잡히도록 태그
+    g.traverse((o) => { if (o.isMesh) o.userData.harvestNode = nodeObj; });
+    nodes.push(nodeObj);
   };
   // 시작 지점 주변에 확실히 배치 — 바로 채집해서 제작할 수 있게 (20261218a: 랜덤 스폰 지점 기준으로 재배치 가능)
   const near = [[7, 15, 'tree'], [-9, 17, 'tree'], [11, 8, 'rock'], [-11, 12, 'rock'], [2, 23, 'tree'], [-4, 26, 'rock'], [16, 18, 'tree'], [-16, 20, 'tree']];
@@ -754,11 +770,23 @@ const ITEMS = {
   torch: { name: '횃불', icon: '🔥', cat: 'tool', use: '공룡을 불로 약하게 타격', recipe: { cost: { wood: 1, fiber: 1, flint: 1 } }, tool: 0.9 },
   rope: { name: '로프', icon: '🪢', cat: 'tool', use: '길들인 공룡을 탭하면 곁으로 부르기', recipe: { cost: { fiber: 3 } } },
   rod: { name: '낚싯대', icon: '🎣', cat: 'tool', use: '물가에서 생선을 낚아 채집 (제작 재료)', recipe: { cost: { wood: 2, fiber: 2 } } },
+  // 20261226b: 유전자 공학 — 빈 주사기로 공룡을 탭하면 그 공룡의 혈청 주사기로 변한다 (빈 주사기 1개 소모)
+  syringe: { name: '빈 주사기', icon: '💉', cat: 'tool', use: '들고 공룡을 탭해 혈청 주사기로 채취 — 🦖 티렉스 · 랩터 · 인도미누스', recipe: { cost: { wood: 2, iron: 1, flint: 1 } } },
   // 안장·특수 (4)
   saddle: { name: '안장', icon: '🐴', cat: 'special', use: '길들인 공룡에게 장착 → 탑승', recipe: { cost: { wood: 3, stone: 2 } } },
   pro_saddle: { name: '고급 강철 안장', icon: '🏇', cat: 'special', use: '튼튼한 강철 안장 — 소지 중 탑승 데미지 20% 감소', recipe: { cost: { iron: 3, hide: 2 } } },
   scanner: { name: '쥬라기 스캐너', icon: '📡', cat: 'special', use: '들고 공룡을 탭해 상태·약화·길들이기를 스캔', recipe: { cost: { crystal: 1, iron: 1, feather: 1 } } },
   campfire: { name: '모닥불', icon: '🏕️', cat: 'special', use: '사용하면 체력 30 회복', recipe: { cost: { wood: 2, flint: 1 } }, consume: 'heal' },
+  // 20261226b: 혈청 주사기 3종 — 제작 불가! 💉 빈 주사기를 들고 자연의 공룡을 탭해야만 얻는다
+  serum_rex: { name: '티렉스 혈청', icon: '🧪', cat: 'special', use: '🥚 인큐베이터 배양 재료 — 인도미누스 알·인도랩터 알·스콜피오스 알 (🦖 티렉스에게서 채취)' },
+  serum_raptor: { name: '랩터 혈청', icon: '🧪', cat: 'special', use: '🥚 인큐베이터 배양 재료 — 인도미누스 알·인도랩터 알 (🦖 랩터에게서 채취)' },
+  serum_indo: { name: '인도미누스 혈청', icon: '🧪', cat: 'special', use: '🥚 인큐베이터 배양 재료 — 인도랩터 알 (인도미누스에게서 채취)' },
+  // 20261226b: 자연 공룡알(둥지에서 빈손 탭으로 획득)과 인큐베이터 배양 결과물인 하이브리드 알 3종
+  egg_dino: { name: '공룡알', icon: '🥚', cat: 'res', use: '🧬 인큐베이터 배양 재료 (자연 둥지에서 빈손으로 탭해 획득)' },
+  egg_indominus: { name: '인도미누스 알', icon: '🥚', cat: 'special', use: '들고 땅을 탭해 설치 — 30분 뒤 인도미누스 렉스로 부화!' },
+  egg_indoraptor: { name: '인도랩터 알', icon: '🥚', cat: 'special', use: '들고 땅을 탭해 설치 — 30분 뒤 인도랩터로 부화!' },
+  egg_scorpios: { name: '스콜피오스 알', icon: '🥚', cat: 'special', use: '들고 땅을 탭해 설치 — 30분 뒤 스콜피오스 렉스로 부화!' },
+  incubator: { name: '인큐베이터', icon: '🥚', cat: 'special', once: true, use: '🧬 인큐베이터 탭에서 🥚 공룡알 + 🧪 혈청으로 하이브리드 알을 배양 (60초)', recipe: { cost: { iron: 3, crystal: 1, amber: 1, wood: 3, stone: 2 } } },
   // 방어구 (9)
   leather_helm: { name: '가죽 투구', icon: '🪖', cat: 'armor', slot: 'helm', defense: 2, use: '방어력 +2', recipe: { cost: { hide: 2, fiber: 1 } } },
   bone_helm: { name: '뼈 투구', icon: '💀', cat: 'armor', slot: 'helm', defense: 4, use: '방어력 +4', recipe: { cost: { bone: 2, hide: 1 } } },
@@ -774,12 +802,12 @@ const ITEMS = {
   explorer_pack: { name: '탐험가 배낭', icon: '🧳', cat: 'pack', pack: 40, use: '가방 한도 +40', recipe: { cost: { hide: 3, fiber: 3, iron: 1 } } },
   mega_pack: { name: '쥬라기 대형 배낭', icon: '🎒', cat: 'pack', pack: 80, use: '가방 한도 +80', recipe: { cost: { hide: 4, iron: 2, crystal: 1 } } },
 };
-const CAT_LABEL = { res: '🪨 자원·소재', food: '🍖 먹이·약', tool: '🛠️ 도구·무기', armor: '🛡️ 방어구', pack: '🎒 배낭', special: '✨ 안장·특수' };
+const CAT_LABEL = { res: '🪨 자원·소재', food: '🍖 먹이·약', tool: '🛠️ 도구·무기', armor: '🛡️ 방어구', pack: '🎒 배낭', special: '✨ 안장·특수·유전' };
 const CAT_ORDER = ['res', 'food', 'tool', 'armor', 'pack', 'special'];
 const BASE_BAG = 30;
 const RES_NAME = { wood: '🪵 목재', stone: '🪨 돌', plant: '🥬 채소', meat: '🥩 고기', fish: '🐟 생선', hide: '🟫 가죽', bone: '🦴 뼈', fiber: '🧵 섬유', flint: '🔺 부싯돌', iron: '⚙️ 철광석', crystal: '💎 크리스탈', amber: '🟠 호박석', obsidian: '⬛ 흑요석', feather: '🪶 깃털', claw: '🦷 이빨·발톱' };
 const RECIPES = Object.entries(ITEMS).filter(([, it]) => it.recipe).map(([id, it]) => ({ id, icon: it.icon, name: it.name, desc: it.use, cost: it.recipe.cost, once: !!it.once, cat: it.cat }));
-function invCount(id) { if (id === 'saddle') return app.craft.saddle || 0; if (id === 'axe') return app.craft.axe || 0; return player.inv[id] || 0; }
+function invCount(id) { if (id === 'saddle') return app.craft.saddle || 0; if (id === 'axe') return app.craft.axe || 0; if (id === 'incubator') return app.craft.incubator || 0; return player.inv[id] || 0; }
 function bagCap() { const p = player.equip && player.equip.pack; return BASE_BAG + (p && ITEMS[p] && ITEMS[p].pack ? ITEMS[p].pack : 0); }
 function bagUsed() { let n = 0; for (const k of Object.keys(player.inv)) n += Math.max(0, player.inv[k] || 0); return n; }
 function toastBagFull() { toast('🎒 가방이 가득 찼어! 배낭을 만들어 착용해 봐', 2.2); sfx.deny(); }
@@ -800,6 +828,7 @@ function craftItem(id) {
   for (const [k, v] of Object.entries(r.cost)) { if (k === 'saddle') app.craft.saddle -= v; else if (k === 'axe') app.craft.axe = 0; else player.inv[k] = (player.inv[k] || 0) - v; }
   if (id === 'saddle') { app.craft.saddle++; hotbarAutoAdd('saddle'); toast('🐴 공룡 안장 완성! 길들인 공룡에게 씌워 탑승하세요', 2.6); }
   else if (id === 'axe') { app.craft.axe = 1; player.inv.axe = 1; hotbarAutoAdd('axe'); toast('🪓 돌도끼 완성! 들고 나무·바위 캐기·공룡 약화에 쓰세요', 2.6); }
+  else if (id === 'incubator') { app.craft.incubator = 1; toast('🥚 인큐베이터 완성! 🧬 인큐베이터 탭에서 🥚 공룡알 + 🧪 혈청으로 하이브리드 알을 배양해 보세요', 2.8); }
   else { player.inv[id] = (player.inv[id] || 0) + 1; hotbarAutoAdd(id); toast(`${r.icon} ${r.name} 완성! ${ITEMS[id].use || ''}`, 2.2); }
   sfx.tame();
   updateInvHUD();
@@ -827,9 +856,11 @@ function renderCraft() {
   if (dom.craftRes) {
     dom.craftRes.innerHTML = `<span>🎒 <b>${bagUsed()}/${bagCap()}</b></span><span>🛡️ DEF <b>${playerDefense()}</b></span><span>🪵 <b>${player.inv.wood || 0}</b></span><span>🪨 <b>${player.inv.stone || 0}</b></span><span>🥬 <b>${player.inv.plant || 0}</b></span><span>🐴 <b>${app.craft.saddle || 0}</b></span>`;
   }
-  if (app.craftTab === 'bag') { renderBag(); return; }
+  if (app.craftTab === 'bag') { dom.craftList.classList.add('hidden'); if (dom.incubatorList) dom.incubatorList.classList.add('hidden'); renderBag(); return; }
+  if (app.craftTab === 'incubator') { dom.craftList.classList.add('hidden'); if (dom.bagList) dom.bagList.classList.add('hidden'); renderIncubator(); return; }
   dom.craftList.classList.remove('hidden');
   if (dom.bagList) dom.bagList.classList.add('hidden');
+  if (dom.incubatorList) dom.incubatorList.classList.add('hidden');
   let html = '';
   for (const cat of CAT_ORDER) {
     const rows = RECIPES.filter((r) => r.cat === cat);
@@ -891,6 +922,306 @@ function renderBag() {
   dom.bagList.querySelectorAll('button[data-hold]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); equipItem(b.dataset.hold); renderCraft(); }));
   dom.bagList.querySelectorAll('button[data-tohot]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); takeFromBagToHotbar(b.dataset.tohot); }));
   dom.bagList.querySelectorAll('button[data-putbag]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); putHotbarInBag(+b.dataset.putbag); }));
+}
+/* ── 20261226b: 🧬 인큐베이터 — 혈청 채취 → 알+혈청 배양(60초) → 알 수령 → 바닥 설치(30분) → 부화 ─────────
+   흐름: 🔨 빈 주사기 제작 → 💉 들고 자연(야생) 공룡 탭(빈 주사기 1개 → 혈청 주사기 1개)
+        → 🥚 자연 둥지 공룡알을 빈손으로 탭해 획득 → 🧬 인큐베이터(알 + 혈청) 60초 배양 → 수령하기
+        → 알을 들고 땅을 탭해 설치 → 30분(실시간 Date.now()) 뒤 그 자리에서 하이브리드 동료 부화 */
+const SERUM_EXTRACT = {
+  rex: { id: 'serum_rex', label: '티렉스 혈청 주사기' },
+  raptor: { id: 'serum_raptor', label: '랩터 혈청 주사기' },
+  atrociraptor: { id: 'serum_raptor', label: '랩터 혈청 주사기' },
+  pyroraptor: { id: 'serum_raptor', label: '랩터 혈청 주사기' },
+  indominus: { id: 'serum_indo', label: '인도미누스 혈청 주사기' },
+};
+// 인큐베이터 배양 — 오직 🥚 공룡알 + 🧪 혈청만. 모든 하이브리드 알에는 티렉스 혈청이 들어간다
+const HYBRID_INCUBATE = [
+  { id: 'indominus', egg: 'egg_indominus', desc: '티렉스의 힘과 랩터의 민첩함을 합친 최상위 하이브리드.', costs: [{ egg_dino: 1, serum_rex: 1, serum_raptor: 1 }] },
+  { id: 'indoraptor', egg: 'egg_indoraptor', desc: '인도미누스의 유전자에 랩터를 더한 어둠의 사냥꾼.', costs: [{ egg_dino: 1, serum_rex: 1, serum_indo: 1, serum_raptor: 1 }] },
+  { id: 'scorpios', egg: 'egg_scorpios', desc: '독침 꼬리를 지닌 하이브리드 — 티렉스 혈청을 듬뿍 담았다.', costs: [{ egg_dino: 1, serum_rex: 2 }] },
+];
+const INCUBATE_MS = 60 * 1000;            // 인큐베이터 배양 60초 (실시간)
+const HYBRID_HATCH_MS = 30 * 60 * 1000;   // 바닥 설치 후 부화까지 정확히 30분 (실시간)
+const BABY_MS = 60 * 60 * 1000;           // 부화한 하이브리드 유아기 1시간 (실시간) → 성체(야생)로 성장
+const BABY_SCALE = 0.47;                  // 유아기 시각 크기 (성체 대비 약 47%)
+const PLACED_EGG_META = {
+  egg_indominus: { hybrid: 'indominus', color: 0xe9e6dc, glow: 0x7fe8ff },
+  egg_indoraptor: { hybrid: 'indoraptor', color: 0x2d2b30, glow: 0xffc94a },
+  egg_scorpios: { hybrid: 'scorpios', color: 0x6b4a2c, glow: 0x8dff5a },
+};
+const placedEggs = [];
+function hasIncubator() { return invCount('incubator') > 0; }
+function fmtRemain(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+function incubateCostFor(h) { return h.costs.find((c) => Object.entries(c).every(([k, v]) => invCount(k) >= v)) || null; }
+function renderIncubator() {
+  if (!dom.incubatorList) return;
+  dom.incubatorList.classList.remove('hidden');
+  if (!hasIncubator()) {
+    app.incUiKey = '';
+    dom.incubatorList.innerHTML = `<div class="inc-lock"><div class="inc-lock-em">🥚</div><b>인큐베이터가 아직 없어요</b><p>제작대에서 🥚 인큐베이터를 먼저 만들어 줘!</p><button type="button" id="inc-go-craft">🔨 제작 탭으로 이동</button></div>`;
+    const go = dom.incubatorList.querySelector('#inc-go-craft');
+    if (go) go.addEventListener('click', (ev) => { ev.preventDefault(); app.craftTab = 'craft'; renderCraft(); sfx.click(); });
+    return;
+  }
+  const inc = player.incubating;
+  let html = '';
+  if (inc) {
+    // 배양 중 / 배양 완료 — 남은 시간 게이지 + 수령하기
+    const now = Date.now();
+    const remain = Math.max(0, inc.readyAt - now);
+    const ready = remain <= 0;
+    const total = Math.max(1, inc.readyAt - inc.startedAt);
+    const pct = clamp(100 * (1 - remain / total), 0, 100);
+    const it = ITEMS[inc.egg];
+    app.incUiKey = `${inc.egg}|${inc.readyAt}|${ready ? 1 : 0}`;
+    html += `<div class="inc-head">🥚 인큐베이터 배양 중… 60초 뒤 알이 완성돼요.</div>
+    <div class="craft-item inc-status${ready ? ' ready' : ''}">
+      <span class="ci-em">🥚</span>
+      <div class="ci-nm"><b>${it ? it.name : '하이브리드 알'} ${ready ? '배양 완료!' : '배양 중'}</b><span id="inc-remain">${ready ? '✅ 배양 완료! 수령하기를 눌러 알을 받으세요' : `남은 시간 ${fmtRemain(remain)}`}</span><div class="inc-prog"><i id="inc-prog-fill" style="width:${pct.toFixed(1)}%"></i></div></div>
+      <button type="button" data-collect="1" ${ready ? '' : 'disabled'}>수령하기</button>
+    </div>`;
+  } else {
+    app.incUiKey = '';
+    html += `<div class="inc-head">🧬 인큐베이터 가동 준비 완료! <b>🥚 공룡알 + 🧪 혈청</b>을 넣고 60초 배양하면 하이브리드 알이 완성돼요.</div>`;
+    for (const h of HYBRID_INCUBATE) {
+      const ok = !!incubateCostFor(h);
+      const rows = h.costs.map((c, i) => `<div class="ci-cost">${i > 0 ? '<em class="inc-or">또는</em>' : ''}${costHtml(c)}</div>`).join('');
+      html += `<div class="craft-item inc-recipe${ok ? ' ready' : ''}">
+      <span class="ci-em">🥚</span>
+      <div class="ci-nm"><b>${ITEMS[h.egg].name}</b><span>${h.desc}</span>${rows}</div>
+      <button type="button" data-incubate="${h.id}" ${ok ? '' : 'disabled'}>배양 시작</button>
+    </div>`;
+    }
+  }
+  html += `<p class="craft-tip">💉 빈 주사기를 들고 🦖 야생 티렉스·랩터를 탭하면 🧪 혈청이 돼요 (인도미누스는 부화한 동료에게서도 채취!). 🥚 공룡알은 자연 둥지에서 빈손으로 탭해 주워요. 배양이 끝나 수령한 알은 손에 들고 땅을 탭해 설치 — 30분 뒤 부화!</p>`;
+  dom.incubatorList.innerHTML = html;
+  dom.incubatorList.querySelectorAll('button[data-incubate]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); startIncubation(b.dataset.incubate); }));
+  dom.incubatorList.querySelectorAll('button[data-collect]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); collectIncubatedEgg(); }));
+}
+// 패널이 열려 있는 동안 남은 시간을 0.5초마다 갱신 (완료 순간이 되면 전체를 다시 그려 수령하기 버튼을 연다)
+function updateIncubatorTick() {
+  if (!app.craftOpen || app.craftTab !== 'incubator') return;
+  const inc = player.incubating;
+  if (!inc || !dom.incubatorList) return;
+  const now = Date.now();
+  const remain = Math.max(0, inc.readyAt - now);
+  const key = `${inc.egg}|${inc.readyAt}|${remain <= 0 ? 1 : 0}`;
+  if (app.incUiKey !== key) { renderIncubator(); return; }
+  const remEl = dom.incubatorList.querySelector('#inc-remain');
+  if (remEl) remEl.textContent = remain > 0 ? `남은 시간 ${fmtRemain(remain)}` : '✅ 배양 완료! 수령하기를 눌러 알을 받으세요';
+  const fill = dom.incubatorList.querySelector('#inc-prog-fill');
+  if (fill) fill.style.width = (clamp(100 * (1 - remain / Math.max(1, inc.readyAt - inc.startedAt)), 0, 100)).toFixed(1) + '%';
+}
+function startIncubation(id) {
+  const h = HYBRID_INCUBATE.find((x) => x.id === id);
+  if (!h) return false;
+  if (!hasIncubator()) { toast('제작대에서 🥚 인큐베이터를 먼저 만들어 줘!', 2.4); sfx.deny(); return false; }
+  if (player.incubating) { toast('🥚 인큐베이터가 이미 배양 중이에요! 완료되면 수령하기를 눌러 주세요', 2.4); sfx.deny(); return false; }
+  const cost = incubateCostFor(h);
+  if (!cost) { toast(`🥚 ${ITEMS[h.egg].name}에 필요한 🥚 공룡알·🧪 혈청이 부족해요! 💉 주사기로 야생 공룡을 탭해 혈청을 채취하고, 둥지에서 공룡알을 주워 보세요`, 2.8); sfx.deny(); return false; }
+  for (const [k, v] of Object.entries(cost)) player.inv[k] = Math.max(0, (player.inv[k] || 0) - v);
+  const now = Date.now();
+  player.incubating = { id: h.id, egg: h.egg, startedAt: now, readyAt: now + INCUBATE_MS };
+  toast(`🧬 ${ITEMS[h.egg].name} 배양 시작! 60초 뒤 완성 — 완료되면 수령하기를 눌러 주세요`, 2.8);
+  sfx.bond(); updateInvHUD(); renderCraft(); saveWorld('incubate-start');
+  return true;
+}
+function collectIncubatedEgg() {
+  const inc = player.incubating;
+  if (!inc) return false;
+  if (Date.now() < inc.readyAt) { toast(`🥚 아직 배양 중이에요! 남은 시간 ${fmtRemain(inc.readyAt - Date.now())}`, 2.0); sfx.deny(); return false; }
+  const it = ITEMS[inc.egg];
+  if (!it) { player.incubating = null; return false; }
+  if (!addInv(inc.egg, 1)) return false;
+  player.incubating = null;
+  toast(`🥚 ${it.name} 수령 완료! 손에 들고 땅을 탭해 설치하세요 — 30분 뒤 부화!`, 3.0);
+  sfx.tame(); updateInvHUD(); renderCraft(); saveWorld('incubate-collect');
+  return true;
+}
+// ── 바닥 설치형 하이브리드 알 (placedEggs) ──
+function addPlacedEgg(eggId, x, z, opts = {}) {
+  const meta = PLACED_EGG_META[eggId];
+  if (!meta) return null;
+  const y = heightAt(x, z);
+  const mesh = makeHybridEgg(meta.color, meta.glow);
+  mesh.position.set(x, y, z); mesh.rotation.y = rand(TAU);
+  scene.add(mesh);
+  const now = Date.now();
+  const pg = {
+    uid: app.uid++, egg: eggId, hybrid: meta.hybrid, x, z, y,
+    placedAt: isFinite(opts.placedAt) ? opts.placedAt : now,
+    hatchAt: isFinite(opts.hatchAt) ? opts.hatchAt : now + HYBRID_HATCH_MS,
+    mesh, pos: new THREE.Vector3(x, y, z), group: mesh,
+  };
+  placedEggs.push(pg);
+  return pg;
+}
+function clearPlacedEggs() {
+  for (const pg of placedEggs) if (pg.mesh) scene.remove(pg.mesh);
+  placedEggs.length = 0;
+}
+// 알을 손에 들고 땅을 탭하면 그 자리에 설치
+function placeHeldEggAt(eggId, x, z) {
+  if ((player.inv[eggId] || 0) <= 0) return null;
+  player.inv[eggId]--;
+  const pg = addPlacedEgg(eggId, x, z);
+  if (!pg) { player.inv[eggId]++; return null; }
+  const meta = PLACED_EGG_META[eggId];
+  spawnRing(x, pg.y + 0.4, z, meta.glow, 3.6, 0.6);
+  toast(`🥚 ${ITEMS[eggId].name} 설치! 부화까지 ${fmtRemain(pg.hatchAt - Date.now())} 남았어! 🥚`, 2.8);
+  sfx.bond(); updateInvHUD(); if (app.craftOpen) renderCraft();
+  saveWorld('place-egg');
+  return pg;
+}
+// 화면 탭 좌표 → 지면 교차점 (카메라 광선을 따라가며 지형 높이 아래로 내려가는 첫 지점)
+function groundPointFromScreen(cx, cy) {
+  if (!camera || !dom.scene) return null;
+  camera.updateMatrixWorld(); // skipRender(수동 틱)에서도 카메라 행렬이 최신이도록
+  const rect = dom.scene.getBoundingClientRect();
+  const W = rect.width, H = rect.height;
+  _ndc.x = ((cx - rect.left) / W) * 2 - 1;
+  _ndc.y = -((cy - rect.top) / H) * 2 + 1;
+  raycaster.setFromCamera(_ndc, camera);
+  const ro = raycaster.ray.origin, rd = raycaster.ray.direction;
+  let prevT = 0.4;
+  for (let t = 0.8; t <= 120; t += 0.5) {
+    const px = ro.x + rd.x * t, py = ro.y + rd.y * t, pz = ro.z + rd.z * t;
+    const h = Math.max(heightAt(px, pz), WORLD.waterY);
+    if (py <= h) {
+      let lo = prevT, hi = t;
+      for (let k = 0; k < 9; k++) {
+        const m = (lo + hi) / 2;
+        const mx = ro.x + rd.x * m, my = ro.y + rd.y * m, mz = ro.z + rd.z * m;
+        if (my <= Math.max(heightAt(mx, mz), WORLD.waterY)) hi = m; else lo = m;
+      }
+      const fx = ro.x + rd.x * hi, fz = ro.z + rd.z * hi;
+      return { x: fx, z: fz };
+    }
+    prevT = t;
+  }
+  return null;
+}
+function tryPlaceHeldEggAt(cx, cy) {
+  const eggId = player.heldItem;
+  if (!eggId || !PLACED_EGG_META[eggId] || (player.inv[eggId] || 0) <= 0) return false;
+  const gp = groundPointFromScreen(cx, cy);
+  if (!gp) { toast('🥚 알을 놓을 땅을 찾지 못했어요', 1.8); sfx.deny(); return false; }
+  const d = Math.hypot(gp.x - player.pos.x, gp.z - player.pos.z);
+  if (d > 10) { toast('🥚 조금 더 가까운 땅을 탭해 주세요', 2.0); sfx.deny(); return false; }
+  if (heightAt(gp.x, gp.z) < WORLD.waterY + 0.25) { toast('🥚 물속에는 알을 놓을 수 없어요! 땅을 탭해 주세요', 2.2); sfx.deny(); return false; }
+  if (Math.hypot(gp.x, gp.z) > WORLD.playRadius - 2) { toast('🥚 맵 바깥에는 알을 놓을 수 없어요', 1.8); sfx.deny(); return false; }
+  if (placedEggs.some((pg) => Math.hypot(pg.x - gp.x, pg.z - gp.z) < 2.4)) { toast('🥚 여기엔 이미 알이 있어요! 다른 땅을 탭해 주세요', 1.8); sfx.deny(); return false; }
+  return !!placeHeldEggAt(eggId, gp.x, gp.z);
+}
+// 알에서 깨어난 하이브리드 — 바로 동료가 아니라 유아기(baby) 상태로 생성된다.
+// 1시간(실시간 adultAt) 뒤 성체(야생·미길들임)로 자라나서, 약화시키고 먹이를 줘야 동료가 된다
+function spawnBabyHybrid(hybridId, x, z) {
+  const sp = SPECIES[hybridId];
+  if (!sp) return null;
+  const q = findLandNear(x, z, 60);
+  const e = makeEntity(sp, q.x, q.z, { homeR: 10 });
+  e.hatched = true;
+  e.stage = 'baby';
+  e.adultAt = Date.now() + BABY_MS;
+  e.tamed = false; e.tame = 0; e.exhausted = false; e.stun = 0; e.fleeT = 0; e.retaliateT = 0;
+  e.level = 1; e.xp = 0; e.maxHp = eMaxHp(e); e.hp = e.maxHp;
+  e.state = 'idle'; e.stateT = 1.5; e.saddled = false; e.mode = 'follow';
+  e.yaw = yawTo(q.x, q.z, player.pos.x, player.pos.z);
+  e.pos.set(q.x, 0, q.z);
+  settleOutOfObstacles(e.pos, wildCollR(e)); e.pos.y = heightAt(e.pos.x, e.pos.z);
+  applyHybridStageVisual(e);
+  syncEntity(e);
+  wilds.push(e);
+  return e;
+}
+function applyHybridStageVisual(e) {
+  const s = e.stage === 'baby' ? BABY_SCALE : 1;
+  if (e.group) e.group.scale.setScalar(s);
+  if (e.shadow) e.shadow.scale.setScalar(e.sp.radius * 1.45 * s);
+}
+function growHybridAdult(e) {
+  if (!e || e.stage !== 'baby') return false;
+  e.stage = 'adult';
+  e.adultAt = Date.now();
+  e.hp = e.maxHp;
+  e.tame = 0; e.state = 'idle'; e.stateT = 1.5; e.retaliateT = 0; e.fleeT = 0; e.stun = 0;
+  applyHybridStageVisual(e);
+  syncEntity(e);
+  e.rig.play('roar', 1.0);
+  sfx.roar(clamp(e.sp.radius / 1.2, 0.6, 2));
+  spawnRing(e.pos.x, e.pos.y + 0.6, e.pos.z, 0xffd27a, 5 + e.radius * 2, 0.7);
+  burstHearts(e, 6);
+  toast(`🦖 ${e.sp.name}가 다 자랐어! 약화시키고 먹이를 줘서 길들여 봐!`, 3.2);
+  saveWorld('grow');
+  return true;
+}
+function updateBabyHybrids(now = Date.now()) {
+  let grown = 0;
+  for (const w of wilds) {
+    if (w.stage === 'baby' && now >= w.adultAt) { if (growHybridAdult(w)) grown++; }
+  }
+  return grown;
+}
+function clearHatchedWilds() {
+  for (let i = wilds.length - 1; i >= 0; i--) {
+    const w = wilds[i];
+    if (!w.hatched) continue;
+    scene.remove(w.group); scene.remove(w.shadow); removeTag(w);
+    wilds.splice(i, 1);
+  }
+}
+function hatchPlacedEgg(pg) {
+  if (!pg) return null;
+  const i = placedEggs.indexOf(pg);
+  if (i >= 0) placedEggs.splice(i, 1);
+  if (pg.mesh) scene.remove(pg.mesh);
+  const sp = SPECIES[pg.hybrid];
+  // 알이 깨지는 연출 — 버스트 링 + 껍질 파편 불꽃 + 유아기 하이브리드
+  spawnRing(pg.x, pg.y + 0.8, pg.z, 0xfff2c0, 5.5, 0.5);
+  spawnRing(pg.x, pg.y + 0.2, pg.z, 0xb58cff, 3.2, 0.4);
+  spawnFloat(pg.x, pg.y + 2.2, pg.z, '💥 껍질이 갈라진다!', 'tame');
+  const e = spawnBabyHybrid(pg.hybrid, pg.x, pg.z);
+  sfx.tame();
+  if (e) toast(`🥚💥 알이 부화했다! 🎉 유아기 ${sp ? sp.name : '하이브리드'}이(가) 태어났다! 1시간 뒤 다 자라!`, 3.2);
+  saveWorld('egg-hatch');
+  return e;
+}
+function updatePlacedEggs(now = Date.now()) {
+  if (!placedEggs.length) return 0;
+  let hatched = 0;
+  for (const pg of placedEggs.slice()) {
+    if (pg.mesh && pg.mesh.visible) pg.mesh.scale.setScalar(1 + Math.sin(app.time * 2.4 + pg.uid) * 0.02);
+    if (now >= pg.hatchAt) { hatchPlacedEgg(pg); hatched++; }
+  }
+  return hatched;
+}
+// 💉 빈 주사기를 들고 공룡을 탭하면 빈 주사기 1개가 그 공룡의 혈청 주사기 1개로 바뀐다
+function extractSerum(e) {
+  if (!e || !e.sp) return false;
+  const info = SERUM_EXTRACT[e.sp.id];
+  const dist = Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z) - e.radius;
+  if (dist > 5.5) { toast('💉 조금 더 가까이 다가가 주사기를 대 주세요!', 1.8); sfx.deny(); return true; }
+  if (!info) { toast('이 공룡은 아직 추출할 수 없는 혈청이야! 티렉스나 랩터를 탭해 봐', 2.6); sfx.deny(); return true; }
+  // 혈청은 자연(야생) 공룡에게서만 — 단, 인도미누스는 부화한 동료에게서도 채취 가능
+  if (e.tamed && e.sp.id !== 'indominus') { toast('🧪 혈청은 자연(야생)의 공룡에게서 채취해! (인도미누스만 부화한 동료에게서도 채취 가능)', 2.8); sfx.deny(); return true; }
+  if ((player.inv.syringe || 0) <= 0) { toast('💉 빈 주사기가 없어요! 🔨 제작에서 만들어 주세요', 2.0); sfx.deny(); return true; }
+  if (cooldowns.serum > 0) { toast('💉 주사기 정비 중… 잠깐만!', 1.2); sfx.deny(); return true; }
+  player.inv.syringe--; cooldowns.serum = 1.0;
+  player.inv[info.id] = (player.inv[info.id] || 0) + 1;
+  hotbarAutoAdd(info.id);
+  player.yaw = yawTo(player.pos.x, player.pos.z, e.pos.x, e.pos.z);
+  explorer.swing();
+  spawnFloat(e.pos.x, (e.water ? e.pos.y + 1.4 : e.pos.y + e.rig.height * 0.78), e.pos.z, `+1 ${ITEMS[info.id].icon}`, 'tame');
+  spawnRing(e.pos.x, e.pos.y + 0.4, e.pos.z, 0x9be8ff, 2 + e.radius * 1.6, 0.55);
+  sfx.bond();
+  toast(`💉 ${info.label}를 채취했어!`, 2.6);
+  updateInvHUD();
+  if (app.craftOpen) renderCraft();
+  saveWorld('serum');
+  return true;
 }
 // 핫바 ↔ 가방 (20261225a: 오른쪽 위 🎒 버튼 → 가방 창에서 핫바로 꺼내기 / 가방에 넣기)
 // 20261226a: 새로 얻은(0→1) 들 수 있는 아이템을 핫바 빈 자리(최대 7칸)에 자동으로 올린다
@@ -1169,6 +1500,11 @@ function exhaustWild(w) {
 }
 function damageWild(w, dmg, fromPos, knock = 3, stun = 0) {
   if (w.tamed || w.exhausted) return;
+  // 20261226b: 유아기 하이브리드는 다 자라기 전까지 약화·공격 불가 (온순)
+  if (w.stage === 'baby') {
+    if (app.time > (app.babyDenyT || 0)) { app.babyDenyT = app.time + 1.0; toast(`🍼 유아기 하이브리드는 다 자란 뒤에 약화시킬 수 있어! (${fmtRemain((w.adultAt || 0) - Date.now())} 남음)`, 2.2); sfx.deny(); }
+    return;
+  }
   const real = Math.max(1, Math.round(dmg * (w.stun > 0 ? 1.15 : 1)));
   w.hp = Math.max(0, w.hp - real);
   w.lastHitT = app.time;
@@ -1373,6 +1709,8 @@ function applyAreaHit() {
 /* ── 탑승 ────────────────────────────────────────────── */
 function mountEntity(e) {
   if (player.riding || !e) return false;
+  // 20261226b: 유아기 하이브리드는 다 자랄 때까지 탑승 불가
+  if (e.stage === 'baby') { toast(`${babyMsg(e)} — 다 자란 뒤에 안장을 씌우고 탈 수 있어`, 2.2); sfx.deny(); return false; }
   // 안장이 없으면 탑승 불가 — 제작에서 안장을 만들어야 한다
   if (!e.saddled) {
     if ((app.craft.saddle || 0) <= 0) {
@@ -1682,7 +2020,7 @@ function updateWild(e, dt) {
   const isFlyer = sp.id === 'ptera' || sp.id === 'quetzal' || sp.id === 'dimorpho';
   let aggro = false;
   const aggroR = sp.aggro * (sp.temper === 'aggressive' ? AGGRO_DIST_MUL : 1);
-  if (sp.temper === 'aggressive' && dP < aggroR && canReach(e)) aggro = true;
+  if (sp.temper === 'aggressive' && dP < aggroR && canReach(e) && e.stage !== 'baby') aggro = true; // 20261226b: 유아기 하이브리드는 선공하지 않는다 (온순)
 
   // 좋아하는 먹이가 근처에 있으면 약화된 배고픈 공룡은 경계·반격보다 먹이를 먼저 찾는다
   const hungryFood = canTameNow(e) ? nearestFoodFor(e) : null;
@@ -1765,7 +2103,7 @@ function updateWild(e, dt) {
     const dx = tx - e.pos.x, dz = tz - e.pos.z;
     const wantYaw = Math.atan2(dx, dz);
     e.yaw = dampAngle(e.yaw, wantYaw, 5, dt);
-    const step = speed * WILD_SPEED * dt;
+    const step = speed * WILD_SPEED * dt * (e.stage === 'baby' ? 0.55 : 1); // 20261226b: 아기 공룡은 느릿느릿
     const nx = e.pos.x + Math.sin(e.yaw) * step, nz = e.pos.z + Math.cos(e.yaw) * step;
     if (e.water) {
       if (isDeepWater(nx, nz) && distOfOcean(nx, nz) < WORLD.ocean.r - 6) { e.pos.x = nx; e.pos.z = nz; }
@@ -2023,7 +2361,7 @@ function updateTags() {
     }
     const sx = (v.x * 0.5 + 0.5) * W, sy = (-v.y * 0.5 + 0.5) * H;
     const tp = TEMPERS[w.sp.temper];
-    const txt = `<i class="dot" style="color:${tp.color}"></i>${w.sp.name}${w.exhausted ? ' 💫' : ''}<span class="pct">${Math.round(w.tame)}%</span>`;
+    const txt = `<i class="dot" style="color:${tp.color}"></i>${w.stage === 'baby' ? '🍼 ' : ''}${w.sp.name}${w.exhausted ? ' 💫' : ''}<span class="pct">${w.stage === 'baby' ? '유아기' : Math.round(w.tame) + '%'}</span>`;
     if (w.tagText !== txt) { w.tagEl.innerHTML = txt; w.tagText = txt; }
     w.tagEl.style.display = 'flex';
     w.tagEl.style.left = sx.toFixed(1) + 'px';
@@ -2066,7 +2404,8 @@ function updateHUD(dt) {
     const tp = TEMPERS[f.sp.temper];
     const fcCanTame = !f.tamed && canTameNow(f);
     const fcHpPct = Math.round(f.hp / f.maxHp * 100);
-    const hint = fcCanTame
+    const hint = f.stage === 'baby' ? babyMsg(f)
+      : fcCanTame
       ? (f.exhausted ? '💫 기절 상태! 지금 🤝 교감하면 길들이기 3배!' : '💚 길들이기 가능! 좋아하는 먹이를 주거나 곁에서 🤝 교감하세요')
       : `💪 아직 기운이 넘쳐요 — 먼저 공격으로 약화시키세요! (HP ${fcHpPct}%)`;
     const key = f.uid + '|' + Math.round(f.hp) + '|' + Math.round(f.tame) + '|' + f.exhausted + '|' + hint;
@@ -2123,8 +2462,8 @@ const HELD_LABELS = {
   meat: '🥩 고기', fish: '🐟 생선', plant: '🥬 채소', wood: '🪵 목재',
   stone: '🪨 돌', saddle: '🐴 안장', axe: '🪓 돌도끼',
 };
-// 20261225a: 방어구·배낭을 뺀 모든 아이템은 손에 들 수 있다
-function isHeldKind(kind) { return typeof kind === 'string' && !!ITEMS[kind] && ITEMS[kind].cat !== 'armor' && ITEMS[kind].cat !== 'pack'; }
+// 20261225a: 방어구·배낭을 뺀 모든 아이템은 손에 들 수 있다 (20261226b: 🥚 인큐베이터는 설치형이라 제외)
+function isHeldKind(kind) { return typeof kind === 'string' && !!ITEMS[kind] && ITEMS[kind].cat !== 'armor' && ITEMS[kind].cat !== 'pack' && kind !== 'incubator'; }
 function heldItemCount(kind) {
   if (kind === 'saddle') return app.craft.saddle || 0;
   if (kind === 'axe') return app.craft.axe || 0;
@@ -2583,6 +2922,7 @@ const _projV = new THREE.Vector3();
 function pickAt(cx, cy) {
   const rect = dom.scene.getBoundingClientRect();
   const W = rect.width, H = rect.height;
+  camera.updateMatrixWorld(); // skipRender(수동 틱)에서도 투영·레이캐스트가 최신 카메라 기준이 되게
   const focal = H / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)));
   const cands = [];
   const consider = (kind, ref, e, radius, hOff) => {
@@ -2602,14 +2942,35 @@ function pickAt(cx, cy) {
   for (const c of party) if (c !== player.riding) consider('dino', c, c, c.sp.radius * 1.2);
   if (boat && !player.boat) consider('boat', { pos: boat.pos, group: boat.group }, null, 3.2);
   for (const n of nodes) if (n.alive && Math.hypot(n.x - player.pos.x, n.z - player.pos.z) < 90) consider('node', n, null, n.radius, n.hOff);
-  for (const p of pickups) if (p.active && Math.hypot(p.x - player.pos.x, p.z - player.pos.z) < 60) consider('pickup', { pos: new THREE.Vector3(p.x, p.y, p.z), group: p.mesh }, null, 0.5, 0.28);
-  if (!cands.length) return null;
-  cands.sort((a, b) => a.score - b.score);
+  for (const p of pickups) if (p.active && Math.hypot(p.x - player.pos.x, p.z - player.pos.z) < 60) {
+    const egg = p.kind === 'egg_dino';
+    consider('pickup', { pos: new THREE.Vector3(p.x, p.y, p.z), group: p.mesh }, null, egg ? 1.3 : 0.5, egg ? 0.55 : 0.28);
+  }
+  // 20261226b: 바닥에 설치된 하이브리드 알
+  for (const pg of placedEggs) if (Math.hypot(pg.x - player.pos.x, pg.z - player.pos.z) < 60) consider('placedEgg', pg, null, 1.25, 0.95);
+  // 20261226b: 나무(줄기+잎 전체)·바위(모든 블록 클러스터)는 어느 부위를 탭해도 잡히도록
+  //   전체 메쉬를 직접 레이캐스트한다 (메쉬마다 userData.harvestNode = node 태그).
+  //   다른 대상(공룡·픽업 등)이 레이 위에서 더 앞에 있으면 그쪽이 우선한다.
   _ndc.x = ((cx - rect.left) / W) * 2 - 1;
   _ndc.y = -((cy - rect.top) / H) * 2 + 1;
   raycaster.setFromCamera(_ndc, camera);
+  let nodeHit = null;
+  {
+    const nearNodeGroups = [];
+    for (const n of nodes) if (n.alive && Math.hypot(n.x - player.pos.x, n.z - player.pos.z) < 90) nearNodeGroups.push(n.group);
+    if (nearNodeGroups.length) {
+      const nh = raycaster.intersectObjects(nearNodeGroups, true);
+      if (nh.length) {
+        let o = nh[0].object, hn = null;
+        while (o) { if (o.userData && o.userData.harvestNode) { hn = o.userData.harvestNode; break; } o = o.parent; }
+        if (hn) nodeHit = { n: hn, distance: nh[0].distance };
+      }
+    }
+  }
+  if (!cands.length) return nodeHit ? { kind: 'node', n: nodeHit.n } : null;
+  cands.sort((a, b) => a.score - b.score);
   const groups = cands.filter((c) => c.score < 1.15).map((c) => c.group);
-  const hits = raycaster.intersectObjects(groups, true);
+  const hits = groups.length ? raycaster.intersectObjects(groups, true) : [];
   if (hits.length) {
     let o = hits[0].object;
     while (o) {
@@ -2618,14 +2979,21 @@ function pickAt(cx, cy) {
       for (const c of party) if (c.group === o) return { kind: 'dino', e: c };
       for (const n of nodes) if (n.group === o) return { kind: 'node', n };
       for (const p of pickups) if (p.mesh === o) return { kind: 'pickup', p };
+      for (const pg of placedEggs) if (pg.mesh === o) return { kind: 'placedEgg', egg: pg };
+      if (o.userData && o.userData.harvestNode) return { kind: 'node', n: o.userData.harvestNode };
       o = o.parent;
     }
+    // 1인칭 모델 등 미인식 메쉬면 그 뒤에 있는 채집 노드 히트를 살린다
+    if (nodeHit && nodeHit.distance <= hits[0].distance + 0.05) return { kind: 'node', n: nodeHit.n };
+  } else if (nodeHit) {
+    return { kind: 'node', n: nodeHit.n };
   }
   const best = cands[0];
   if (best && best.score < 0.92) {
     if (best.kind === 'boat') return { kind: 'boat' };
     if (best.kind === 'node') return { kind: 'node', n: best.n };
     if (best.kind === 'pickup') return { kind: 'pickup', p: best.e || best.n };
+    if (best.kind === 'placedEgg') return { kind: 'placedEgg', egg: best.n };
     return { kind: 'dino', e: best.e };
   }
   return null;
@@ -2666,6 +3034,8 @@ function heldMelee(e, held) {
   return true;
 }
 function handleHeldOnDino(e, held) {
+  // 20261226b: 유아기 하이브리드는 다 자랄 때까지 길들이기·탑승·먹이 주기 불가 (💉 주사기만 허용 — 인도미누스 혈청)
+  if (e.stage === 'baby' && held !== 'syringe') { toast(babyMsg(e), 2.2); sfx.deny(); return true; }
   if (isFoodItem(held)) {
     const dt = dietOfHeld(held);
     if (dt && e.sp.diet !== dt) { toast(`이 공룡은 ${DIET_LABEL[e.sp.diet]}만 좋아해요! ${ITEMS[held].icon} ${ITEMS[held].name}는 맞지 않아요`, 2.4); sfx.deny(); return true; }
@@ -2674,6 +3044,7 @@ function handleHeldOnDino(e, held) {
     feedEntity(e, dt || e.sp.diet, held);
     return true;
   }
+  if (held === 'syringe') return extractSerum(e); // 20261226b: 💉 빈 주사기 → 그 공룡의 혈청 주사기
   if (held === 'saddle') {
     if (!e.tamed) { toast('🐴 먼저 길들인 공룡에게 쓸 수 있어요!', 2.0); sfx.deny(); return true; }
     if (!e.saddled) {
@@ -2713,13 +3084,34 @@ function onTapTarget(hit) {
     const p = hit.p;
     if (!p) return true;
     const d = Math.hypot(p.x - player.pos.x, p.z - player.pos.z);
+    if (p.kind === 'egg_dino') {
+      // 20261226b: 공룡알 둥지는 빈손으로 탭해야 주을 수 있다 (자동 줍기 없음)
+      if (player.heldItem) { toast('🥚 공룡알은 빈손으로 탭해야 주울 수 있어! 핫바에서 아이템을 내려놓고 다시 탭해 봐', 2.6); sfx.deny(); return true; }
+      if (d > 3.4) { toast('🥚 공룡알 둥지에 조금 더 가까이 다가가 주세요', 1.8); sfx.deny(); return true; }
+      player.yaw = yawTo(player.pos.x, player.pos.z, p.x, p.z);
+      collectPickup(p);
+      return true;
+    }
     if (d < 2.6) collectPickup(p);
     else toast('👆 채집물은 다가가면 자동으로 주워져요', 1.6);
     return true;
   }
+  if (hit.kind === 'placedEgg') {
+    // 20261226b: 설치된 하이브리드 알 — 남은 부화 시간 안내, 시간이 다 되면 그 자리에서 부화
+    const pg = hit.egg;
+    if (!pg) return true;
+    const remain = pg.hatchAt - Date.now();
+    if (remain > 0) {
+      toast(`🥚 ${ITEMS[pg.egg] ? ITEMS[pg.egg].name : '하이브리드 알'} — 부화까지 ${fmtRemain(remain)} 남았어! 🥚`, 2.6);
+    } else hatchPlacedEgg(pg);
+    return true;
+  }
   if (hit.kind === 'dino') {
+    const e = hit.e;
     const held = player.heldItem;
-    if (held && handleHeldOnDino(hit.e, held)) return true;
+    if (held && handleHeldOnDino(e, held)) return true;
+    // 20261226b: 유아기 하이브리드는 탭하면 성장 남은 시간을 알려 준다 (탑승·길들이기 불가)
+    if (e.stage === 'baby') { toast(babyMsg(e), 2.4); sfx.deny(); return true; }
     openInteract(hit);
     return true;
   }
@@ -2824,6 +3216,9 @@ function tick(dt, skipRender = false) {
     updateFoods(dt);
     updatePickups(dt);
     updateNodes(dt);
+    // 20261226b: 0.5초마다 실시간 알 배양/설치 알 부화/유아기 성장 확인 + 인큐베이터 탭 남은 시간 갱신
+    app.eggT = (app.eggT || 0) - dt;
+    if (app.eggT <= 0) { app.eggT = 0.5; const nowEgg = Date.now(); updatePlacedEggs(nowEgg); updateBabyHybrids(nowEgg); updateIncubatorTick(); }
     if (player.areaHitAt && app.time >= player.areaHitAt) applyAreaHit();
     updateFx(dt);
     updateFloaters(dt);
@@ -2963,7 +3358,7 @@ function serializeWorld() {
       heldItem: player.heldItem || null,
     },
     cam: { yaw: app.camYaw, pitch: app.camPitch },
-    craft: { saddle: app.craft.saddle || 0, axe: app.craft.axe || 0 },
+    craft: { saddle: app.craft.saddle || 0, axe: app.craft.axe || 0, incubator: app.craft.incubator || 0 },
     best: { ...app.best },
     party: party.map((e) => ({
       id: e.sp.id, level: e.level, xp: e.xp, hp: Math.max(1, Math.round(e.hp)), maxHp: e.maxHp || eMaxHp(e),
@@ -2971,6 +3366,13 @@ function serializeWorld() {
       x: e.pos.x, z: e.pos.z, yaw: e.yaw,
     })),
     boat: boat ? { x: boat.pos.x, z: boat.pos.z, yaw: boat.yaw } : null,
+    // 20261226b: 인큐베이터 배양 슬롯(실시간 readyAt) · 바닥 설치 알(30분 hatchAt) · 부화한 하이브리드(유아기 adultAt/성체)
+    incubating: player.incubating ? { ...player.incubating } : null,
+    placedEggs: placedEggs.map((pg) => ({ egg: pg.egg, hybrid: pg.hybrid, x: pg.x, z: pg.z, placedAt: pg.placedAt, hatchAt: pg.hatchAt })),
+    hybridWilds: wilds.filter((w) => w.hatched && !w.tamed).map((w) => ({
+      id: w.sp.id, x: w.pos.x, z: w.pos.z, yaw: w.yaw, hp: Math.max(1, Math.round(w.hp)), maxHp: w.maxHp || eMaxHp(w),
+      level: w.level || 1, xp: w.xp || 0, stage: w.stage === 'adult' ? 'adult' : 'baby', adultAt: w.adultAt || 0,
+    })),
   };
 }
 function saveWorld(reason = 'auto') {
@@ -3044,13 +3446,15 @@ function loadWorld(saved = null) {
     player.inv = { ...START_INV };
     if (p.inv) for (const k of Object.keys(p.inv)) { if (isFinite(p.inv[k])) player.inv[k] = Math.max(0, Math.round(p.inv[k])); }
     player.equip = { helm: null, chest: null, boots: null, pack: null };
-    if (d.equip) for (const s of ['helm', 'chest', 'boots', 'pack']) { const id = d.equip[s]; if (id && ITEMS[id]) player.equip[s] = id; }
+    // 20261226b: serializeWorld()는 player.equip에 저장한다 — d.equip을 읽던 버그 수정 (옛 저장 호환을 위해 d.equip도 보조로 읽음)
+    const eqSaved = p.equip || d.equip;
+    if (eqSaved) for (const s of ['helm', 'chest', 'boots', 'pack']) { const id = eqSaved[s]; if (id && ITEMS[id]) player.equip[s] = id; }
     player.hotbar = sanitizeHotbar(Array.isArray(p.hotbar) ? p.hotbar : d.hotbar); // 20261226a: serializeWorld는 player.hotbar에 저장한다 — 실제로 복원되도록 수정
     renderHotbar();
     refreshEquipVisual();
     player.swim = heightAt(px, pz) < WORLD.waterY - 0.85;
     player.flying = false; player.alt = 0; player.riding = null; player.boat = null;
-    app.craft = { saddle: Math.max(0, Math.round((d.craft && d.craft.saddle) || 0)), axe: d.craft && d.craft.axe ? 1 : 0 };
+    app.craft = { saddle: Math.max(0, Math.round((d.craft && d.craft.saddle) || 0)), axe: d.craft && d.craft.axe ? 1 : 0, incubator: d.craft && d.craft.incubator ? 1 : 0 };
     player.heldItem = isHeldKind(p.heldItem) && heldItemCount(p.heldItem) > 0 ? p.heldItem : null;
     app.best = d.best && typeof d.best === 'object' ? { ...d.best } : {};
     app.camYaw = isFinite(d.cam && d.cam.yaw) ? d.cam.yaw : player.yaw;
@@ -3103,6 +3507,47 @@ function loadWorld(saved = null) {
       } else resetBoatToDock();
     }
     app.lastSaveAt = d.savedAt || Date.now();
+    // 20261226b: 인큐베이터 배양 슬롯 복원 (실시간 readyAt 그대로 — 앱을 닫았다가 돌아와도 시간이 이어진다)
+    player.incubating = null;
+    if (d.incubating && ITEMS[d.incubating.egg] && isFinite(d.incubating.readyAt)) {
+      const incEgg = HYBRID_INCUBATE.find((h) => h.egg === d.incubating.egg);
+      player.incubating = {
+        id: d.incubating.id || (incEgg ? incEgg.id : ''), egg: d.incubating.egg,
+        startedAt: isFinite(d.incubating.startedAt) ? d.incubating.startedAt : d.incubating.readyAt - INCUBATE_MS,
+        readyAt: d.incubating.readyAt,
+      };
+    }
+    // 바닥 설치 알 복원 (이미 hatchAt이 지났으면 다음 틱에 바로 부화)
+    clearPlacedEggs();
+    if (Array.isArray(d.placedEggs)) {
+      for (const sv of d.placedEggs) {
+        if (!sv || !PLACED_EGG_META[sv.egg] || !isFinite(sv.x) || !isFinite(sv.z) || !isFinite(sv.hatchAt)) continue;
+        addPlacedEgg(sv.egg, sv.x, sv.z, { placedAt: sv.placedAt, hatchAt: sv.hatchAt });
+      }
+    }
+    // 부화한 하이브리드(유아기/성체) 복원 — adultAt이 지났으면 다음 틱에 바로 성체로 자란다
+    clearHatchedWilds();
+    if (Array.isArray(d.hybridWilds)) {
+      for (const sv of d.hybridWilds) {
+        const sp = SPECIES[sv.id];
+        if (!sp) continue;
+        const hx = isFinite(sv.x) ? sv.x : px, hz = isFinite(sv.z) ? sv.z : pz;
+        const q = heightAt(hx, hz) > WORLD.waterY - 0.4 ? { x: hx, z: hz } : findLandNear(hx, hz, 60);
+        const e = makeEntity(sp, q.x, q.z, { homeR: 10 });
+        e.hatched = true;
+        e.stage = sv.stage === 'adult' ? 'adult' : 'baby';
+        e.adultAt = isFinite(sv.adultAt) && sv.adultAt > 0 ? sv.adultAt : Date.now() + BABY_MS;
+        e.level = Math.max(1, Math.round(sv.level || 1)); e.xp = Math.max(0, sv.xp || 0);
+        e.maxHp = eMaxHp(e); e.hp = clamp(isFinite(sv.hp) ? sv.hp : e.maxHp, 1, e.maxHp);
+        e.tamed = false; e.tame = 0; e.exhausted = false; e.stun = 0; e.fleeT = 0; e.retaliateT = 0;
+        e.yaw = isFinite(sv.yaw) ? sv.yaw : 0;
+        e.pos.set(q.x, heightAt(q.x, q.z), q.z);
+        applyHybridStageVisual(e);
+        syncEntity(e);
+        wilds.push(e);
+      }
+    }
+    app.eggT = 0; // 로드 직후 첫 틱에서 바로 부화·성장·배양 완료를 확인
     explorer.group.position.copy(player.pos);
     explorer.group.rotation.set(0, player.yaw, 0);
     explorer.group.scale.setScalar(1);
@@ -3143,7 +3588,11 @@ function newWorld() {
   if (explorer && explorer.setHeldItem) explorer.setHeldItem(null);
   player.flying = false; player.alt = 0; player.swim = false; player.riding = null; player.boat = null;
   player.dashT = 0; player.areaHit = null;
-  app.craft = { saddle: 0, axe: 0 };
+  // 20261226b: 새 월드에서는 배양 슬롯·설치 알·부화한 하이브리드를 모두 비운다
+  player.incubating = null;
+  if (scene) { clearPlacedEggs(); clearHatchedWilds(); }
+  app.eggT = 0; app.incUiKey = '';
+  app.craft = { saddle: 0, axe: 0, incubator: 0 };
   app.best = {}; app.skillCd = {}; app.lastSkill = null;
   app.shake = 0; app.camFollowPause = 0;
   const p = findLandNear(sp.x, sp.z + 6, 12);
@@ -3188,7 +3637,7 @@ async function boot() {
   dom.toast = $('toast'); dom.rideChip = $('ride-chip');
   dom.btnParty = $('btn-party'); dom.partyCount = $('party-count'); dom.btnMute = $('btn-mute');
   dom.btnCraft = $('btn-craft'); dom.craftPanel = $('craft-panel'); dom.craftList = $('craft-list'); dom.craftRes = $('craft-res'); dom.craftClose = $('craft-close');
-  dom.craftTabs = $('craft-tabs'); dom.bagList = $('bag-list'); dom.bagBtn = $('btn-bag'); dom.heldBadge = $('held-badge'); dom.defVal = $('def-val');
+  dom.craftTabs = $('craft-tabs'); dom.bagList = $('bag-list'); dom.incubatorList = $('incubator-list'); dom.bagBtn = $('btn-bag'); dom.heldBadge = $('held-badge'); dom.defVal = $('def-val');
   dom.rideBar = $('ride-bar'); dom.rbSkill = $('rb-skill'); dom.rbOff = $('rb-off'); dom.rbUp = $('rb-up'); dom.rbDown = $('rb-down');
   dom.resMeat = $('res-meat'); dom.resFish = $('res-fish'); dom.resPlant = $('res-plant');
   dom.resWood = $('res-wood'); dom.resStone = $('res-stone'); dom.resSaddle = $('res-saddle');
@@ -3405,6 +3854,8 @@ function bindUI() {
     if (ev.type === 'pointerup' && moved < 12 && performance.now() - downT < 500 && app.screen === 'play' && !ipTarget) {
       const hit = pickAt(ev.clientX, ev.clientY);
       if (hit) { app.camFollowPause = Math.max(app.camFollowPause, 1.2); onTapTarget(hit); }
+      // 20261226b: 하이브리드 알을 손에 들고 빈 땅을 탭하면 그 자리에 설치
+      else if (player.heldItem && PLACED_EGG_META[player.heldItem]) tryPlaceHeldEggAt(ev.clientX, ev.clientY);
     }
   };
   dom.scene.addEventListener('pointerup', dragEnd);
@@ -3414,6 +3865,7 @@ function bindUI() {
     if (app.screen !== 'play') return;
     const hit = pickAt(ev.clientX, ev.clientY);
     if (hit) onTapTarget(hit);
+    else if (player.heldItem && PLACED_EGG_META[player.heldItem]) tryPlaceHeldEggAt(ev.clientX, ev.clientY);
   });
 }
 function bindEvents() {
@@ -3468,6 +3920,8 @@ const debug = {
   throwFood, pressAttack, pressBond, useSkill, mountEntity, dismount,
   feedEntity, openInteract, closeInteract, pickAt, boardBoat, leaveBoat, callBoat, get boat() { return boat; },
   nodes, hitNode, craftItem, openCraft, closeCraft, collectPickup, onTapTarget, attackTarget,
+  startIncubation, collectIncubatedEgg, placeHeldEggAt, tryPlaceHeldEggAt, groundPointFromScreen, updatePlacedEggs, updateBabyHybrids, hatchPlacedEgg, clearPlacedEggs, spawnBabyHybrid, growHybridAdult, hasIncubator, renderIncubator, renderCraft, updateIncubatorTick, invCount, HYBRID_IDS, HYBRID_INCUBATE, PLACED_EGG_META, SERUM_EXTRACT, ITEMS, RECIPES,
+  get placedEggs() { return placedEggs; }, get incubating() { return player.incubating; }, get hybridWilds() { return wilds.filter((w) => w.hatched); },
   resolveObstacles, isFreeSpot, settleOutOfObstacles, get colliders() { return world ? world.colliders : []; }, get campColliders() { return world ? world.campColliders : []; },
   get collStaticCount() { return collStaticCount; },
   equipItem, syncHeldItem, updateInvHUD, get heldItem() { return player.heldItem; },
@@ -3497,7 +3951,7 @@ const debug = {
   get app() { return app; }, get pickups() { return pickups; }, get foods() { return foods; }, get explorer() { return explorer; }, get scene() { return scene; }, get camera() { return camera; },
   get input() { return input; }, setSprint(v) { input.sprintBtn = !!v; input.sprintKey = false; refreshSprintBtn(); }, toggleSprint, refreshSprintBtn, canTameNow,
   render() { renderer.render(scene, camera); },
-  get THREE() { return THREE; },
+  get THREE() { return THREE; }, heightAt,
 };
 window.__dino = {
   get ready() { return app.ready; },
@@ -3668,10 +4122,10 @@ window.__dino = {
           `empty=${empty1} lowered=${lowered} armX=${armXInfo} elbowX=${elbowXInfo} ridingEmpty=${emptyRiding} oneHeld=${oneHeld} emptyAgain=${emptyAgain} stray=${strayGroups()} spearProp=${!noLegacySpear} held=${ex.visibleHeldItems().join('+') || 'none'}`);
       }
 
-      // 1) 54종 스폰 확인
+      // 1) 51종 야생 스폰 확인 (20261226b: 54종 중 하이브리드 3종은 야생 스폰 제외 — 인큐베이터 부화 전용)
       const have = new Set(wilds.map((w) => w.sp.id));
-      const missing = SPECIES_LIST.map((s) => s.id).filter((id) => !have.has(id));
-      chk('species-54-spawned', SPECIES_LIST.length >= 54 && missing.length === 0, `total=${SPECIES_LIST.length} wilds=${wilds.length} missing=${missing.join(',') || 'none'}`);
+      const missing = SPECIES_LIST.map((s) => s.id).filter((id) => !HYBRID_SET.has(id) && !have.has(id));
+      chk('species-54-spawned', SPECIES_LIST.length >= 54 && missing.length === 0, `total=${SPECIES_LIST.length} wildSpecies=${SPECIES_LIST.length - HYBRID_IDS.length} wilds=${wilds.length} missing=${missing.join(',') || 'none'} (hybrid ${HYBRID_IDS.join('/')} = hatch only)`);
       chk('wild-count', wilds.length >= 54 && wilds.length <= 72, `wilds=${wilds.length} (54종 최소 1마리 유지 · 20261225a 신규 18종 추가 후 ${wilds.length}마리)`);
       tick(0.016, true); renderer.render(scene, camera);
       // 랜덤 스폰(20261218a)이라 희박한 고지대 스폰에서는 호출이 48 수준까지 내려감 → 40 이상이면 렌더 성공으로 본다
@@ -4334,6 +4788,377 @@ window.__dino = {
         }
         chk('random-spawn-diversity', allOk && campOk && distinct >= 7 && zones.size >= 2 && consecGap >= 100,
           `distinct=${distinct}/10 zones=${[...zones].join(',')} consecGap=${consecGap.toFixed(0)}m safe=${allOk} camp=${campOk} pts=${pts.slice(0, 4).map((q) => `${q.zone}(${q.x.toFixed(0)},${q.z.toFixed(0)})`).join(' ')} ${badInfo}`);
+      }
+
+      // 13) 20261226b: 하이브리드 야생 스폰 제외 · 💉 빈 주사기 → 🧪 혈청 · 🧬 인큐베이터(알+혈청) 배양 → 알 설치(30분) → 유아기 부화(1시간) → 성체(야생)
+      {
+        const planIds = new Set(SPAWN_PLAN.map((p) => p[0]));
+        const wildHybrids = wilds.filter((w) => HYBRID_SET.has(w.sp.id)).map((w) => w.sp.id);
+        const hybridsDefined = HYBRID_IDS.every((id) => !!SPECIES[id] && SPECIES_LIST.some((s) => s.id === id));
+        chk('hybrid-no-wild-spawn', HYBRID_IDS.every((id) => !planIds.has(id)) && wildHybrids.length === 0 && hybridsDefined,
+          `planHas=${HYBRID_IDS.filter((id) => planIds.has(id)).join(',') || 'none'} wildsHas=${wildHybrids.join(',') || 'none'} wilds=${wilds.length} species=${SPECIES_LIST.length} hybridsDefined=${hybridsDefined}`);
+      }
+      {
+        // 13a) 💉 빈 주사기로 자연(야생) 공룡을 탭하면 빈 주사기 1개가 혈청 주사기 1개로 바뀐다
+        //      — 다른 공룡은 안내만(소모 없음), 길들인 티렉스·랩터는 불가(자연에서!), 인도미누스는 동료에게서도 가능
+        debug.newWorld(); tick(1 / 60, true);
+        const invKeep = { ...player.inv }, craftKeep = { ...app.craft }, heldKeep = player.heldItem, hbKeep = [...player.hotbar];
+        const putNear = (e) => {
+          const a = rand(TAU), q = findLandNear(player.pos.x + Math.cos(a) * (e.radius + 2.2), player.pos.z + Math.sin(a) * (e.radius + 2.2), 30);
+          e.pos.set(q.x, heightAt(q.x, q.z), q.z);
+          e.state = 'idle'; e.stateT = 6; e.retaliateT = 0; e.fleeT = 0; e.stun = 3;
+          e.yaw = yawTo(q.x, q.z, player.pos.x, player.pos.z);
+          syncEntity(e);
+        };
+        const rex = wilds.find((w) => w.sp.id === 'rex');
+        const rap = wilds.find((w) => w.sp.id === 'raptor');
+        const other = wilds.find((w) => w.sp.id !== 'rex' && w.sp.id !== 'raptor' && w.sp.id !== 'atrociraptor' && w.sp.id !== 'pyroraptor' && w.sp.id !== 'indominus' && !w.water && !w.flying);
+        player.inv.syringe = 1; player.inv.serum_rex = 0; player.inv.serum_raptor = 0; player.inv.serum_indo = 0;
+        player.heldItem = null; player.hotbar = ['stone', 'syringe']; renderHotbar();
+        const syrSlot = dom.hotbar.querySelector('.hb-slot[data-item="syringe"]');
+        if (syrSlot) syrSlot.click();
+        const heldSyringe = player.heldItem === 'syringe' && explorer.heldKind === 'syringe' && explorer.visibleHeldItems().join() === 'syringe';
+        let wrongOk = false, rexOk = false, rapOk = false, coolOk = false, emptyOk = false, tamedBlockOk = false, tamedIndoOk = false, info = 'missing-dino';
+        if (rex && rap && other) {
+          cooldowns.serum = 0; putNear(other);
+          onTapTarget({ kind: 'dino', e: other });
+          const wt = dom.toast.textContent;
+          wrongOk = /이 공룡은 아직 추출할 수 없는 혈청이야! 티렉스나 랩터를 탭해 봐/.test(wt) && player.inv.syringe === 1 && (player.inv.serum_rex || 0) === 0 && (player.inv.serum_raptor || 0) === 0;
+          closeInteract();
+          cooldowns.serum = 0; putNear(rex);
+          onTapTarget({ kind: 'dino', e: rex });
+          const rt = dom.toast.textContent;
+          rexOk = player.inv.syringe === 0 && player.inv.serum_rex === 1 && /💉 티렉스 혈청 주사기를 채취했어!/.test(rt) && player.heldItem === null;
+          // 빈 주사기가 0개인 채로 다시 탭하면 안내만
+          player.heldItem = 'syringe'; cooldowns.serum = 0; putNear(rap);
+          onTapTarget({ kind: 'dino', e: rap });
+          emptyOk = (player.inv.serum_raptor || 0) === 0 && /빈 주사기가 없어요/.test(dom.toast.textContent);
+          // 빈 주사기 1개를 다시 쥐여 주고 랩터에게 → 랩터 혈청 주사기
+          player.inv.syringe = 1; updateInvHUD();
+          cooldowns.serum = 0; putNear(rap);
+          onTapTarget({ kind: 'dino', e: rap });
+          rapOk = player.inv.syringe === 0 && player.inv.serum_raptor === 1 && /랩터 혈청 주사기를 채취했어!/.test(dom.toast.textContent);
+          // 쿨다운 중 연타: 빈 주사기를 쥐여 줘도 바로 또 채취되지 않는다
+          player.inv.syringe = 1; player.heldItem = 'syringe'; cooldowns.serum = 0.8; putNear(rap);
+          onTapTarget({ kind: 'dino', e: rap });
+          coolOk = player.inv.syringe === 1 && player.inv.serum_raptor === 1 && /정비 중/.test(dom.toast.textContent);
+          // 길들인 티렉스(동료)에게는 쓸 수 없다 — 혈청은 자연(야생)에서!
+          const compRex = debug.addCompanion('rex'); compRex.mode = 'stay';
+          cooldowns.serum = 0; player.heldItem = 'syringe'; syncHeldItem(); putNear(compRex);
+          onTapTarget({ kind: 'dino', e: compRex });
+          tamedBlockOk = player.inv.syringe === 1 && (player.inv.serum_rex || 0) === 1 && /자연\(야생\)/.test(dom.toast.textContent) && /인도미누스/.test(dom.toast.textContent);
+          debug.removeCompanion(compRex);
+          // 인도미누스는 부화한 동료(성체)에게서도 채취 가능
+          const compIndo = debug.addCompanion('indominus'); compIndo.mode = 'stay';
+          cooldowns.serum = 0; player.heldItem = 'syringe'; syncHeldItem(); putNear(compIndo);
+          onTapTarget({ kind: 'dino', e: compIndo });
+          tamedIndoOk = player.inv.syringe === 0 && player.inv.serum_indo === 1 && /인도미누스 혈청 주사기를 채취했어!/.test(dom.toast.textContent);
+          debug.removeCompanion(compIndo);
+          info = `heldSyringe=${heldSyringe} wrong=${wrongOk} rex=${rexOk} raptor=${rapOk} cool=${coolOk} emptyBlock=${emptyOk} tamedBlock=${tamedBlockOk} tamedIndo=${tamedIndoOk} inv=${JSON.stringify({ syringe: player.inv.syringe, serum_rex: player.inv.serum_rex, serum_raptor: player.inv.serum_raptor, serum_indo: player.inv.serum_indo })} toast=${dom.toast.textContent}`;
+        }
+        chk('serum-syringe-extract', heldSyringe && wrongOk && rexOk && rapOk && coolOk && emptyOk && tamedBlockOk && tamedIndoOk, info);
+        cooldowns.serum = 0;
+        player.inv = invKeep; app.craft = craftKeep; player.heldItem = heldKeep; player.hotbar = hbKeep; renderHotbar(); syncHeldItem();
+      }
+      {
+        // 13b) 🥚 하이브리드 부화 전체 루프 —
+        //   🥚 자연 공룡알 줍기(빈손 탭) → 💉 빈 주사기 → 🧪 혈청 변환 → 🧬 인큐베이터(공룡알 + 혈청) 60초 배양
+        //   → 수령하기 → 🥚 알을 땅에 탭해 설치(30분 타이머) → 부화(유아기 baby, 1시간) → 성체 성장(야생 — 약화·먹이로 길들여야 동료)
+        debug.newWorld(); tick(1 / 60, true);
+        const invKeep = { ...player.inv }, craftKeep = { ...app.craft }, heldKeep = player.heldItem, hbKeep = [...player.hotbar];
+        const putNear = (e) => {
+          const a = rand(TAU), q = findLandNear(player.pos.x + Math.cos(a) * (e.radius + 2.2), player.pos.z + Math.sin(a) * (e.radius + 2.2), 30);
+          e.pos.set(q.x, heightAt(q.x, q.z), q.z);
+          e.state = 'idle'; e.stateT = 6; e.retaliateT = 0; e.fleeT = 0; e.stun = 3;
+          e.yaw = yawTo(q.x, q.z, player.pos.x, player.pos.z);
+          syncEntity(e);
+        };
+        // 1) 🥚 자연 공룡알 둥지 — 빈손으로 탭해서 획득 (자동 줍기 없음, 다른 걸 들고 탭하면 막힘)
+        const nest = pickups.find((p) => p.active && p.kind === 'egg_dino');
+        let eggPickOk = false, eggBlockOk = false, nestInfo = 'no-nest';
+        if (nest) {
+          const tx = nest.x + 1.6, tz = nest.z + 1.6;
+          debug.teleport(tx, tz, yawTo(tx, tz, nest.x, nest.z));
+          tick(1 / 60, true);
+          for (let i = 0; i < 8; i++) tick(1 / 60, true);
+          const notAuto = nest.active === true && (player.inv.egg_dino || 0) === 0; // 가까이 서 있어도 자동으로 주워지지 않는다
+          player.heldItem = 'stone'; syncHeldItem();
+          onTapTarget({ kind: 'pickup', p: nest });
+          eggBlockOk = notAuto && nest.active === true && /빈손으로 탭해야/.test(dom.toast.textContent) && (player.inv.egg_dino || 0) === 0;
+          player.heldItem = null; syncHeldItem();
+          const hadHb = player.hotbar.includes('egg_dino');
+          onTapTarget({ kind: 'pickup', p: nest });
+          eggPickOk = (player.inv.egg_dino || 0) === 1 && nest.active === false && nest.respawnT > 0 && !hadHb && player.hotbar.includes('egg_dino');
+          nestInfo = `notAuto=${notAuto} block=${eggBlockOk} picked=${eggPickOk} respawnT=${nest.respawnT.toFixed(0)} hotbar=${player.hotbar.join(',')}`;
+        }
+        chk('wild-egg-pickup-tap', eggPickOk && eggBlockOk, nestInfo);
+        // 2) 💉 빈 주사기 2개 제작 → 자연의 티렉스·랩터에게서 🧪 혈청 채취
+        player.inv.wood = 4; player.inv.iron = 2; player.inv.flint = 2;
+        const syr1 = craftItem('syringe'), syr2 = craftItem('syringe');
+        const syringeCrafted = syr1 && syr2 && player.inv.syringe === 2 && player.inv.wood === 0 && player.inv.iron === 0 && player.inv.flint === 0 && ITEMS.syringe.name === '빈 주사기';
+        const rex = wilds.find((w) => w.sp.id === 'rex'), rap = wilds.find((w) => w.sp.id === 'raptor');
+        player.heldItem = 'syringe'; syncHeldItem();
+        let rexSerum = false, rapSerum = false;
+        if (rex) { cooldowns.serum = 0; putNear(rex); onTapTarget({ kind: 'dino', e: rex }); rexSerum = player.inv.serum_rex === 1 && player.inv.syringe === 1 && /티렉스 혈청 주사기를 채취했어/.test(dom.toast.textContent); }
+        if (rap) { if (!player.heldItem) { player.heldItem = 'syringe'; syncHeldItem(); } cooldowns.serum = 0; putNear(rap); onTapTarget({ kind: 'dino', e: rap }); rapSerum = player.inv.serum_raptor === 1 && player.inv.syringe === 0; }
+        // 3) 인큐베이터 없이: 🧬 탭 잠금 안내 + 제작 탭 이동 버튼, 배양 차단
+        app.craft.incubator = 0;
+        openCraft('incubator');
+        const lockText = dom.incubatorList.textContent;
+        const goBtn = dom.incubatorList.querySelector('#inc-go-craft');
+        const lockOk = /제작대에서 🥚 인큐베이터를 먼저 만들어 줘!/.test(lockText) && !!goBtn && dom.incubatorList.querySelectorAll('button[data-incubate]').length === 0;
+        if (goBtn) goBtn.click();
+        const tabJump = app.craftTab === 'craft' && !dom.craftList.classList.contains('hidden');
+        const blockedNoInc = startIncubation('indominus') === false && !player.incubating;
+        closeCraft();
+        // 4) 🥚 인큐베이터 제작 (⚙️ 철광석·💎 크리스탈·🟠 호박석·🪵 목재·🪨 돌)
+        player.inv.iron = 3; player.inv.crystal = 1; player.inv.amber = 1; player.inv.wood = 3; player.inv.stone = 2;
+        const incubCraft = craftItem('incubator');
+        const incubOk = incubCraft && hasIncubator() && app.craft.incubator === 1 && player.inv.iron === 0 && player.inv.amber === 0 && player.inv.crystal === 0 && player.inv.wood === 0 && player.inv.stone === 0;
+        // 5) 🧬 인큐베이터 탭: 🥚 인도미누스 알 = 공룡알 1 + 티렉스 혈청 1 + 랩터 혈청 1 (오직 알+혈청) → 60초 배양 시작
+        openCraft('incubator');
+        const incBtns = [...dom.incubatorList.querySelectorAll('button[data-incubate]')];
+        const indBtn = incBtns.find((b) => b.dataset.incubate === 'indominus');
+        const uiOk = incBtns.length === 3 && !!indBtn && !indBtn.disabled && incBtns.filter((b) => b.dataset.incubate !== 'indominus').every((b) => b.disabled) && dom.craftTabs.querySelectorAll('.ctab').length === 3;
+        const recOk = JSON.stringify(HYBRID_INCUBATE.find((h) => h.id === 'indominus').costs[0]) === JSON.stringify({ egg_dino: 1, serum_rex: 1, serum_raptor: 1 })
+          && JSON.stringify(HYBRID_INCUBATE.find((h) => h.id === 'indoraptor').costs[0]) === JSON.stringify({ egg_dino: 1, serum_rex: 1, serum_indo: 1, serum_raptor: 1 })
+          && JSON.stringify(HYBRID_INCUBATE.find((h) => h.id === 'scorpios').costs[0]) === JSON.stringify({ egg_dino: 1, serum_rex: 2 })
+          && !Object.keys(ITEMS).some((id) => /crystal_|결정/.test(id) || /결정/.test(ITEMS[id].name)); // 결정 아이템 없음
+        if (indBtn) indBtn.click();
+        const inc0 = player.incubating;
+        const remain0 = inc0 ? inc0.readyAt - Date.now() : -1;
+        const incubStartOk = !!inc0 && inc0.egg === 'egg_indominus' && remain0 > 58000 && remain0 <= 60000 && player.inv.egg_dino === 0 && player.inv.serum_rex === 0 && player.inv.serum_raptor === 0;
+        const statusText = dom.incubatorList.textContent.replace(/\s+/g, ' ');
+        const collectBtn0 = dom.incubatorList.querySelector('button[data-collect]');
+        const earlyCollect = collectIncubatedEgg();
+        const remainShown = /남은 시간 (00:5\d|01:00)/.test(statusText) && !!collectBtn0 && collectBtn0.disabled === true && earlyCollect === false && !!player.incubating;
+        // 6) 60초 경과 시뮬레이션 → 배양 완료 UI + 수령하기 → 🥚 인도미누스 알
+        player.incubating.readyAt = Date.now() - 10;
+        updateIncubatorTick();
+        const collectBtn1 = dom.incubatorList.querySelector('button[data-collect]');
+        const readyUi = !!collectBtn1 && collectBtn1.disabled === false && /배양 완료/.test(dom.incubatorList.textContent);
+        if (collectBtn1) collectBtn1.click();
+        const eggGotOk = (player.inv.egg_indominus || 0) === 1 && player.incubating === null && /수령 완료/.test(dom.toast.textContent);
+        closeCraft();
+        // 7) 🥚 알을 손에 들고 땅을 탭 → 그 자리에 3D 알 설치 (hatchAt = 지금 + 30분)
+        let placed = null, placedOk = false, placeToast = '';
+        player.heldItem = 'egg_indominus'; syncHeldItem();
+        // 카메라를 플레이어 뒤로 바로 스냅(수동 셀프테스트에서도 실제 3인칭 시점과 같게)
+        app.camYaw = player.yaw; app.camPitch = 0.27; app.camFollowPause = 0;
+        updateCamera(0.016, true); tick(1 / 60, true);
+        camera.updateMatrixWorld(); // skipRender 직후에도 투영이 최신 카메라 기준이 되도록
+        {
+          const fx = Math.sin(app.camYaw), fz = Math.cos(app.camYaw);
+          const gp = findLandNear(player.pos.x + fx * 4.5, player.pos.z + fz * 4.5, 12);
+          const v = new THREE.Vector3(gp.x, heightAt(gp.x, gp.z) + 0.2, gp.z).project(camera);
+          const rect = dom.scene.getBoundingClientRect();
+          const cx = (v.x * 0.5 + 0.5) * rect.width + rect.left, cy = (-v.y * 0.5 + 0.5) * rect.height + rect.top;
+          const okTap = tryPlaceHeldEggAt(cx, cy);
+          placed = placedEggs[0];
+          const nowPl = Date.now();
+          placedOk = okTap && !!placed && placed.egg === 'egg_indominus' && placed.hybrid === 'indominus' && player.inv.egg_indominus === 0
+            && placed.mesh.parent === scene && Math.abs(placed.hatchAt - nowPl - 30 * 60 * 1000) < 1500
+            && Math.hypot(placed.x - gp.x, placed.z - gp.z) < 3.5;
+          placeToast = dom.toast.textContent;
+        }
+        // 8) 설치된 알을 탭하면 남은 시간 안내 (실제 화면 탭 판정 pickAt으로도 잡히는지 확인)
+        let eggTapOk = false, eggPickHitOk = false;
+        if (placed) {
+          camera.updateMatrixWorld();
+          const ev = new THREE.Vector3(placed.x, placed.y + 0.8, placed.z).project(camera);
+          const rect = dom.scene.getBoundingClientRect();
+          const ph = pickAt((ev.x * 0.5 + 0.5) * rect.width + rect.left, (-ev.y * 0.5 + 0.5) * rect.height + rect.top);
+          eggPickHitOk = !!ph && ph.kind === 'placedEgg' && ph.egg === placed;
+          onTapTarget({ kind: 'placedEgg', egg: placed });
+          eggTapOk = /부화까지 (29:5\d|30:00) 남았어! 🥚/.test(dom.toast.textContent) && placedEggs.length === 1;
+        }
+        // 9) 30분 경과 시뮬레이션 → 그 자리에서 부화: 동료가 아니라 🍼 유아기(baby) 하이브리드 (1시간)
+        const placedPos = placed ? { x: placed.x, z: placed.z } : null;
+        if (placed) placed.hatchAt = Date.now() - 10;
+        const hatchedN = updatePlacedEggs(Date.now());
+        const baby = wilds.find((w) => w.hatched && w.sp.id === 'indominus');
+        const hatchOk = hatchedN === 1 && placedEggs.length === 0 && !!baby && baby.tamed === false && party.every((c) => c.sp.id !== 'indominus');
+        const aliveMs = baby ? baby.adultAt - Date.now() : -1;
+        const babyStageOk = !!baby && baby.stage === 'baby' && aliveMs > 3500000 && aliveMs <= 3600000
+          && Math.abs(baby.group.scale.x - 0.47) < 0.02 && Math.hypot(baby.pos.x - placedPos.x, baby.pos.z - placedPos.z) < 30;
+        const hatchToastOk = /알이 부화했다/.test(dom.toast.textContent) && /유아기/.test(dom.toast.textContent);
+        // 유아기 보호: 탑승 불가·길들이기/먹이 불가·약화(공격) 불가·선공 안 함 + 탭하면 남은 성장 시간 토스트
+        let babyProtectOk = false, babyTapOk = false, babyInfo = '';
+        if (baby) {
+          app.craft.saddle = Math.max(app.craft.saddle || 0, 2);
+          debug.teleport(baby.pos.x + 2, baby.pos.z + 2, yawTo(baby.pos.x + 2, baby.pos.z + 2, baby.pos.x, baby.pos.z));
+          tick(1 / 60, true);
+          const hp0 = baby.hp, pHp = player.hp;
+          const mountNo = mountEntity(baby) === false && player.riding !== baby;
+          const tameNo = canTameNow(baby) === false && feedEntity(baby, 'meat') === false;
+          damageWild(baby, 50, player.pos); damageWild(baby, 50, player.pos);
+          const noDmg = baby.hp === hp0;
+          for (let i = 0; i < 60; i++) tick(1 / 30, true); // 2초 지켜봐도 선공 없음
+          const peaceful = baby.state !== 'chase' && baby.retaliateT <= 0 && baby.hp === hp0;
+          player.hp = pHp;
+          babyProtectOk = mountNo && tameNo && noDmg && peaceful;
+          player.heldItem = null; syncHeldItem();
+          onTapTarget({ kind: 'dino', e: baby });
+          babyTapOk = /🍼 유아기! 다 자라기까지 \d\d:\d\d 남았어/.test(dom.toast.textContent);
+          babyInfo = `mountNo=${mountNo} tameNo=${tameNo} noDmg=${noDmg} peaceful=${peaceful} tap=${dom.toast.textContent}`;
+        }
+        // 10) 1시간 경과 시뮬레이션 → 성체(1.0배, 야생·미길들임)로 성장 → 약화 후 먹이로 길들이기 가능
+        let adultOk = false, adultInfo = '';
+        if (baby) {
+          baby.adultAt = Date.now() - 10;
+          const grownN = updateBabyHybrids(Date.now());
+          const growToast = dom.toast.textContent;
+          const adultNow = baby.stage === 'adult' && Math.abs(baby.group.scale.x - 1) < 0.01 && !baby.tamed && baby.tame === 0;
+          damageWild(baby, Math.ceil(baby.maxHp * 0.3), null, 0, 0);
+          const weakened = baby.hp <= baby.maxHp * TAME_HP_RATIO + 1e-6 && canTameNow(baby) === true;
+          player.inv.meat = Math.max(player.inv.meat || 0, 5);
+          cooldowns.feed = 0;
+          const fed = feedEntity(baby, 'meat');
+          adultOk = grownN === 1 && /다 자랐어! 약화시키고 먹이를 줘서 길들여 봐!/.test(growToast) && adultNow && weakened && fed === true && baby.tame > 0;
+          adultInfo = `grown=${grownN} scale=${baby.group.scale.x.toFixed(2)} stage=${baby.stage} tamed=${baby.tamed} weakened=${weakened} fed=${fed} tame=${baby.tame.toFixed(1)} toast=${growToast}`;
+        }
+        // 11) save/loadWorld 복원 — incubating(배양 슬롯) · placedEggs(30분 타이머) · baby/adultAt
+        let saveRestoreOk = false, saveInfo = '';
+        {
+          // 배양 슬롯: 인도랩터 알 = 공룡알 + 티렉스 혈청 + 인도미누스 혈청 + 랩터 혈청
+          player.inv.egg_dino = 2; player.inv.serum_rex = 3; player.inv.serum_raptor = 1; player.inv.serum_indo = 1;
+          const start2 = startIncubation('indoraptor');
+          const incubSaved = player.incubating ? { ...player.incubating } : null;
+          const cost2Ok = start2 && !!incubSaved && incubSaved.egg === 'egg_indoraptor' && player.inv.egg_dino === 1 && player.inv.serum_rex === 2 && player.inv.serum_raptor === 0 && player.inv.serum_indo === 0;
+          // 새 설치 알(스콜피오스 알) + 새 유아기(인도랩터) 하나 더 만들어 저장 대상으로
+          player.inv.egg_scorpios = 1;
+          const q2 = findLandNear(player.pos.x - 3.2, player.pos.z + 2.4, 14);
+          const placed2 = placeHeldEggAt('egg_scorpios', q2.x, q2.z);
+          const baby2 = spawnBabyHybrid('indoraptor', player.pos.x + 4.5, player.pos.z - 3.5);
+          const adultAt2 = baby2 ? baby2.adultAt : 0;
+          player.incubating = incubSaved;
+          const saved2 = saveWorld('selftest-incubator');
+          const raw2 = readSave();
+          const rawOk2 = !!raw2 && raw2.incubating && raw2.incubating.egg === 'egg_indoraptor' && raw2.incubating.readyAt === incubSaved.readyAt
+            && Array.isArray(raw2.placedEggs) && raw2.placedEggs.some((p) => p.egg === 'egg_scorpios')
+            && Array.isArray(raw2.hybridWilds) && raw2.hybridWilds.some((h) => h.id === 'indoraptor' && h.stage === 'baby' && h.adultAt === adultAt2)
+            && raw2.hybridWilds.some((h) => h.id === 'indominus' && h.stage === 'adult');
+          // 상태 망가뜨리기 → 이어하기
+          clearPlacedEggs(); clearHatchedWilds(); player.incubating = null;
+          const loaded2 = loadWorld(); tick(1 / 60, true);
+          const incRestored = player.incubating && player.incubating.egg === 'egg_indoraptor' && player.incubating.readyAt === incubSaved.readyAt;
+          const eggRestored = placedEggs.length === 1 && placedEggs[0].egg === 'egg_scorpios' && placedEggs[0].mesh.parent === scene
+            && Math.abs(placedEggs[0].hatchAt - placed2.hatchAt) < 1 && (placedEggs[0].hatchAt - Date.now()) > 1700000;
+          const b2 = wilds.find((w) => w.hatched && w.sp.id === 'indoraptor');
+          const babyRestored = !!b2 && b2.stage === 'baby' && b2.adultAt === adultAt2 && Math.abs(b2.group.scale.x - 0.47) < 0.02;
+          const ad2 = wilds.find((w) => w.hatched && w.sp.id === 'indominus');
+          const adultRestored = !!ad2 && ad2.stage === 'adult' && Math.abs(ad2.group.scale.x - 1) < 0.01;
+          // 30분이 지난 상태로 저장됐다면 이어하기 직후 다음 틱에 바로 부화한다
+          if (placedEggs[0]) placedEggs[0].hatchAt = Date.now() - 1000;
+          saveWorld('selftest-due');
+          loadWorld(); tick(1 / 60, true);
+          const dueBaby = wilds.find((w) => w.hatched && w.sp.id === 'scorpios' && w.stage === 'baby');
+          const dueOk = placedEggs.length === 0 && !!dueBaby && dueBaby.adultAt - Date.now() > 3500000;
+          // 1시간이 지난 유아기로 저장됐다면 이어하기 직후 성체로 성장한다
+          const b3 = wilds.find((w) => w.hatched && w.sp.id === 'indoraptor');
+          if (b3) b3.adultAt = Date.now() - 1000;
+          saveWorld('selftest-grow');
+          loadWorld(); tick(1 / 60, true);
+          const grew = wilds.find((w) => w.hatched && w.sp.id === 'indoraptor');
+          const growOk = !!grew && grew.stage === 'adult' && Math.abs(grew.group.scale.x - 1) < 0.01 && !grew.tamed;
+          saveRestoreOk = cost2Ok && !!placed2 && !!baby2 && saved2 && rawOk2 && loaded2 && incRestored && eggRestored && babyRestored && adultRestored && dueOk && growOk;
+          saveInfo = `cost2=${cost2Ok} placed2=${!!placed2} baby2=${!!baby2} raw=${rawOk2} load=${loaded2} inc=${incRestored} egg=${eggRestored} baby=${babyRestored} adult=${adultRestored} due=${dueOk} grow=${growOk}`;
+        }
+        chk('incubator-hatch-hybrid', syringeCrafted && rexSerum && rapSerum && lockOk && tabJump && blockedNoInc && incubOk && uiOk && recOk && incubStartOk && remainShown && readyUi && eggGotOk && placedOk && eggPickHitOk && eggTapOk && hatchOk && babyStageOk && hatchToastOk && babyProtectOk && babyTapOk && adultOk && saveRestoreOk,
+          `syringe=${syringeCrafted} rexSerum=${rexSerum} rapSerum=${rapSerum} lock=${lockOk} jump=${tabJump} blocked=${blockedNoInc} incub=${incubOk} ui=${uiOk} recipes=${recOk} start=${incubStartOk} remain=${remainShown} readyUi=${readyUi} eggGot=${eggGotOk} placed=${placedOk} eggPick=${eggPickHitOk} eggTap=${eggTapOk} hatch=${hatchOk} babyStage=${babyStageOk} toast=${hatchToastOk} protect=${babyProtectOk} babyTap=${babyTapOk} adult=${adultOk} save=${saveRestoreOk} | ${babyInfo} | ${adultInfo} | ${saveInfo} | placeToast=${placeToast}`);
+        // 정리
+        closeCraft();
+        if (player.riding) dismount(true);
+        cooldowns.serum = 0; cooldowns.feed = 0;
+        player.inv = invKeep; app.craft = craftKeep; player.heldItem = heldKeep; player.hotbar = hbKeep; renderHotbar(); refreshEquipVisual(); updateInvHUD();
+      }
+      {
+        // 13c) 🛡️ 장착한 방어구·배낭이 저장 → 재로드 후에도 그대로 복원된다 (loadWorld가 d.equip을 읽던 버그 수정 검증)
+        debug.newWorld(); tick(1 / 60, true);
+        const invKeep = { ...player.inv }, equipKeep = { ...player.equip }, craftKeep = { ...app.craft };
+        player.inv.leather_armor = 1; player.inv.iron_helm = 1; player.inv.explorer_pack = 1;
+        const e1 = equipSlotItem('leather_armor'), e2 = equipSlotItem('iron_helm'), e3 = equipSlotItem('explorer_pack');
+        const defS = playerDefense(), capS = bagCap();
+        const savedE = saveWorld('selftest-equip');
+        const rawE = readSave();
+        const rawEquipOk = !!rawE && rawE.player && rawE.player.equip && rawE.player.equip.chest === 'leather_armor' && rawE.player.equip.helm === 'iron_helm' && rawE.player.equip.pack === 'explorer_pack';
+        player.equip = { helm: null, chest: null, boots: null, pack: null }; refreshEquipVisual();
+        const loadedE = loadWorld(); tick(1 / 60, true);
+        const equipOk = loadedE && player.equip.chest === 'leather_armor' && player.equip.helm === 'iron_helm' && player.equip.pack === 'explorer_pack' && player.equip.boots === null;
+        const statOk = playerDefense() === defS && bagCap() === capS && defS === 10 && capS === 70;
+        chk('equip-save-load', e1 && e2 && e3 && savedE && rawEquipOk && equipOk && statOk,
+          `def=${defS}→${playerDefense()} cap=${capS}→${bagCap()} rawEquip=${rawEquipOk} load=${loadedE} equip=${JSON.stringify(player.equip)}`);
+        player.inv = invKeep; player.equip = equipKeep; app.craft = craftKeep; refreshEquipVisual(); updateInvHUD();
+        if (app.craftOpen) renderCraft();
+      }
+      {
+        // 13d) 20261226b: 안장 티어(1~4) — 강한 공룡일수록 더 멋있는 안장 (하이브리드는 항상 4)
+        const tierOf = (id) => { try { const r = buildDino(id); return (r.saddle && r.saddle.userData && r.saddle.userData.saddleTier) || r.saddleTier || 0; } catch { return -1; } };
+        const tComp = tierOf('compy'), tRaptor = tierOf('raptor'), tTrike = tierOf('trike'), tAnky = tierOf('anky'), tRex = tierOf('rex'), tIndo = tierOf('indominus');
+        chk('saddle-tiers', tComp === 1 && tRaptor === 1 && tTrike === 2 && tAnky === 3 && tRex === 4 && tIndo === 4 && tComp < tTrike && tTrike < tAnky && tAnky < tRex,
+          `compy=${tComp} raptor=${tRaptor} trike=${tTrike} anky=${tAnky} rex=${tRex} indominus=${tIndo}`);
+      }
+      {
+        // 13e) 20261226b: 나무(잎·줄기)·바위(옆면 등) 전체 메쉬 어느 부위를 탭해도 그 채집 노드로 잡힌다
+        debug.newWorld(); tick(1 / 60, true);
+        const treeN = nodes.find((n) => n.alive && n.kind === 'tree' && n.starter) || nodes.find((n) => n.alive && n.kind === 'tree');
+        const rockN = nodes.find((n) => n.alive && n.kind === 'rock' && n.starter) || nodes.find((n) => n.alive && n.kind === 'rock');
+        const taggedAll = (n) => { let total = 0, tagged = 0; n.group.traverse((o) => { if (o.isMesh) { total++; if (o.userData && o.userData.harvestNode === n) tagged++; } }); return total > 0 && tagged === total; };
+        const partPoint = (n, mode) => {
+          n.group.updateWorldMatrix(true, true);
+          const p = new THREE.Vector3(); let best = null, bestVal = -1e9;
+          n.group.traverse((o) => {
+            if (!o.isMesh) return;
+            o.getWorldPosition(p);
+            const val = mode === 'top' ? p.y : Math.hypot(p.x - n.x, p.z - n.z);
+            if (val > bestVal) { bestVal = val; best = p.clone(); }
+          });
+          return best;
+        };
+        const tapAtWorld = (n, wp) => {
+          // 실제 탭 판정과 같은 pickAt을 쓰되, 화면 밖 문제를 피하도록 카메라를 그 지점 정면으로 잠깐 고정
+          const prevPos = camera.position.clone(), prevQ = camera.quaternion.clone();
+          const rect = dom.scene.getBoundingClientRect();
+          let hit = null;
+          for (let k = 0; k < 4 && !(hit && hit.kind === 'node' && hit.n === n); k++) {
+            const a = k * (Math.PI / 2) + 0.6;
+            const cx = wp.x + Math.cos(a) * 6.5, cz = wp.z + Math.sin(a) * 6.5;
+            const cy = Math.max(heightAt(cx, cz), WORLD.waterY + 0.5) + 2.4;
+            camera.position.set(cx, cy, cz); camera.lookAt(wp); camera.updateMatrixWorld(true);
+            const v = wp.clone().project(camera);
+            const sx = (v.x * 0.5 + 0.5) * rect.width + rect.left, sy = (-v.y * 0.5 + 0.5) * rect.height + rect.top;
+            hit = pickAt(sx, sy);
+          }
+          camera.position.copy(prevPos); camera.quaternion.copy(prevQ); camera.updateMatrixWorld(true);
+          return hit;
+        };
+        let treeHit = null, rockHit = null, treePart = null, rockPart = null, treeChop = false, rockChop = false;
+        if (treeN) {
+          treePart = partPoint(treeN, 'top');
+          debug.teleport(treeN.x + 2.2, treeN.z + 2.2, 0); tick(1 / 60, true);
+          treeHit = tapAtWorld(treeN, treePart);
+          if (treeHit && treeHit.kind === 'node' && treeHit.n === treeN) {
+            player.inv.stone = Math.max(1, player.inv.stone || 0);
+            player.heldItem = 'stone'; syncHeldItem();
+            debug.teleport(treeN.x + 2.2, treeN.z + 2.2, 0);
+            const hp0 = treeN.hp; onTapTarget(treeHit); treeChop = treeN.hp < hp0;
+          }
+        }
+        if (rockN) {
+          rockPart = partPoint(rockN, 'side');
+          debug.teleport(rockN.x + 2.2, rockN.z + 2.2, 0); tick(1 / 60, true);
+          rockHit = tapAtWorld(rockN, rockPart);
+          if (rockHit && rockHit.kind === 'node' && rockHit.n === rockN) {
+            player.heldItem = 'stone'; syncHeldItem();
+            debug.teleport(rockN.x + 2.2, rockN.z + 2.2, 0);
+            const hp0 = rockN.hp; onTapTarget(rockHit); rockChop = rockN.hp < hp0;
+          }
+        }
+        player.heldItem = null; syncHeldItem();
+        chk('node-any-part-tap', !!treeN && !!rockN && taggedAll(treeN) && taggedAll(rockN)
+          && !!treeHit && treeHit.kind === 'node' && treeHit.n === treeN
+          && !!rockHit && rockHit.kind === 'node' && rockHit.n === rockN && treeChop && rockChop,
+          `treeTagged=${treeN ? taggedAll(treeN) : false} rockTagged=${rockN ? taggedAll(rockN) : false} treeHit=${treeHit ? treeHit.kind + (treeHit.n === treeN ? '✓' : '✗') : 'none'} topY=${treePart ? treePart.y.toFixed(1) : '-'} rockHit=${rockHit ? rockHit.kind + (rockHit.n === rockN ? '✓' : '✗') : 'none'} chop=${treeChop}/${rockChop}`);
       }
 
       // 최종 렌더·정리

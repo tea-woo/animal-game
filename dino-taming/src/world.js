@@ -1,8 +1,8 @@
 // DINO TAMER — 선사시대 오픈 월드 (초원·정글·화산·사막·설원·해변/바다 바이옴)
 // 20261216b: 월드 반경 140m → 800m (1,600m × 1,600m, 면적 약 32배) 대확장
-import THREE from './three.js?v=20261226a';
-import { clamp, lerp, smoothstep, mulberry32, rgb, mixRgb, TAU } from './util.js?v=20261226a';
-import { groundTexture, skyTexture, cloudTexture, glowTexture } from './textures.js?v=20261226a';
+import THREE from './three.js?v=20261226b';
+import { clamp, lerp, smoothstep, mulberry32, rgb, mixRgb, TAU } from './util.js?v=20261226b';
+import { groundTexture, skyTexture, cloudTexture, glowTexture } from './textures.js?v=20261226b';
 
 export const WORLD = {
   radius: 800,          // 대륙 반경 — 지름 1,600m (기존 280m의 약 5.7배)
@@ -571,6 +571,64 @@ export function makeShell() {
     r.position.set((i - 1.5) * 0.065, 0.15, 0); r.rotation.y = (i - 1.5) * 0.2;
     g.add(r);
   }
+  return g;
+}
+
+/* ── 20261226b: 자연 공룡알 둥지 · 하이브리드 알 (네모네모 블록) ──────── */
+// 자연 공룡알 둥지 — 흰 껍질에 갈색 점박이 블록 알 3개가 나뭇가지 둥지에 둥실. 빈손으로 탭해 획득한다
+export function makeDinoEggNest() {
+  const g = new THREE.Group();
+  const twigM = new THREE.MeshStandardMaterial({ color: 0x8a663c, roughness: 0.95, flatShading: true });
+  const twigD = new THREE.MeshStandardMaterial({ color: 0x5f4426, roughness: 0.95, flatShading: true });
+  const base = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.16, 1.75), twigD); base.position.y = 0.08; g.add(base);
+  const ring = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.1, 1.45), twigM); ring.position.y = 0.17; g.add(ring);
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2, r = 0.86;
+    const t = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.2, 0.2), i % 2 ? twigM : twigD);
+    t.position.set(Math.cos(a) * r, 0.2 + (i % 2) * 0.06, Math.sin(a) * r);
+    t.rotation.y = -a + Math.PI / 2; t.rotation.z = ((i % 3) - 1) * 0.12;
+    g.add(t);
+  }
+  const eggM = new THREE.MeshStandardMaterial({ color: 0xf5eedc, roughness: 0.7, flatShading: true });
+  const spotM = new THREE.MeshStandardMaterial({ color: 0x9a7b4e, roughness: 0.8, flatShading: true });
+  const eggs = [[0, 0.52, 0.02, 0, 1.12], [0.38, 0.48, 0.24, 0.55, 1], [-0.36, 0.48, -0.2, -0.45, 1]];
+  for (const [ex, ey, ez, ry, sc] of eggs) {
+    const e = new THREE.Group();
+    e.position.set(ex, ey, ez); e.rotation.y = ry; e.rotation.z = ex * 0.32; e.scale.setScalar(sc);
+    const shell = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.58, 0.44), eggM); e.add(shell);
+    const top = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.28), eggM); top.position.y = 0.33; e.add(top);
+    const bot = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.12, 0.3), eggM); bot.position.y = -0.32; e.add(bot);
+    for (const [sx, sy, sz] of [[0.23, 0.12, 0.06], [-0.21, -0.08, 0.14], [0.06, 0.24, 0.23], [-0.13, -0.22, -0.23], [0.22, -0.16, -0.16], [-0.06, 0.06, -0.23]]) {
+      const sp = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 0.05), spotM);
+      sp.position.set(sx, sy, sz); e.add(sp);
+    }
+    g.add(e);
+  }
+  g.userData.dinoEggNest = true;
+  return g;
+}
+
+// 바닥에 설치하는 하이브리드 알 — 크고 네모난 껍질에 색색의 빛나는 균열(인도미누스=백색/청록, 인도랩터=흑금, 스콜피오스=갈색/독녹)
+export function makeHybridEgg(color = 0x3a3540, glow = 0xb58cff) {
+  const g = new THREE.Group();
+  const shellM = new THREE.MeshStandardMaterial({ color, roughness: 0.42, metalness: 0.15, flatShading: true, emissive: glow, emissiveIntensity: 0.16 });
+  const glowM = new THREE.MeshStandardMaterial({ color: glow, roughness: 0.3, flatShading: true, emissive: glow, emissiveIntensity: 0.95 });
+  const nestM = new THREE.MeshStandardMaterial({ color: 0x3b2c1c, roughness: 0.95, flatShading: true });
+  const nest = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.18, 2.2), nestM); nest.position.y = 0.09; g.add(nest);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const t = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.22, 0.22), nestM);
+    t.position.set(Math.cos(a) * 1.05, 0.22, Math.sin(a) * 1.05); t.rotation.y = -a + Math.PI / 2; t.rotation.z = ((i % 2) ? 0.14 : -0.14);
+    g.add(t);
+  }
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.2, 1.0), shellM); body.position.y = 0.86; g.add(body);
+  const mid = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.48, 1.26), shellM); mid.position.y = 0.82; g.add(mid);
+  const top = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.42, 0.66), shellM); top.position.y = 1.62; g.add(top);
+  const crack = [[0.52, 0.95, 0.1, 0.06, 0.4, 0.06], [-0.52, 0.86, -0.18, 0.06, 0.3, 0.06], [0.2, 1.1, 0.52, 0.34, 0.06, 0.06], [-0.14, 0.7, -0.52, 0.3, 0.06, 0.06], [0.24, 1.5, 0.24, 0.14, 0.16, 0.14], [-0.42, 1.02, 0.42, 0.12, 0.12, 0.12]];
+  for (const [x, y, z, sx, sy, sz] of crack) {
+    const cr = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), glowM); cr.position.set(x, y, z); g.add(cr);
+  }
+  g.userData.hybridEgg = true;
   return g;
 }
 

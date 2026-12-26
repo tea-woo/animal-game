@@ -660,6 +660,27 @@ button { font-family: inherit; color: inherit; }
 .bag-hot-slot em { display: block; font-style: normal; font-size: 10px; color: #ffd98a; font-weight: 800; margin-top: 2px; }
 .bag-hot-slot.empty { opacity: 0.45; }
 .bag-empty { padding: 12px; text-align: center; font-size: 12px; color: #d8d2bc; opacity: 0.85; }
+/* 20261226b: 🧬 인큐베이터 탭 — 잠금 안내·부화/혈청 합성 목록 */
+.incubator-list { padding: 4px 12px 10px; max-height: 56vh; overflow-y: auto; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
+.incubator-list.hidden { display: none; }
+.inc-head { margin: 4px 2px 8px; padding: 8px 10px; border-radius: 11px; background: rgba(127, 174, 69, 0.2); border: 1px solid rgba(190, 240, 140, 0.32); color: #eaf6d6; font-size: 12px; font-weight: 800; line-height: 1.45; }
+.inc-lock { text-align: center; padding: 22px 14px 18px; border: 1px dashed rgba(255, 255, 255, 0.24); border-radius: 14px; background: rgba(255, 255, 255, 0.04); }
+.inc-lock-em { font-size: 38px; line-height: 1; margin-bottom: 8px; }
+.inc-lock b { display: block; font-size: 15px; font-weight: 900; color: #fff3d0; }
+.inc-lock p { margin: 6px 0 12px; font-size: 12.5px; font-weight: 800; color: #ffd98a; }
+.inc-lock button { padding: 10px 16px; border-radius: 11px; border: 1px solid rgba(255, 210, 130, 0.55); background: linear-gradient(180deg, #7fae45, #4f7c2e); color: #fff; font-size: 13px; font-weight: 900; }
+.inc-lock button:active { transform: scale(0.95); }
+.craft-item.inc-recipe.ready { border-color: rgba(150, 220, 255, 0.5); background: rgba(110, 200, 255, 0.1); }
+.craft-item.inc-recipe.ready button { border-color: rgba(150, 220, 255, 0.6); background: rgba(70, 160, 230, 0.28); color: #e6f6ff; }
+.craft-item .ci-cost .inc-or { font-style: normal; font-size: 10px; font-weight: 900; color: #ffd98a; margin-right: 4px; }
+.inc-recipe .ci-cost, .inc-status .ci-cost { flex-wrap: wrap; column-gap: 7px; row-gap: 3px; }
+.inc-recipe .ci-cost i { white-space: nowrap; }
+.inc-status .ci-nm b { color: #eaf6d6; }
+.inc-prog { height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; margin-top: 6px; }
+.inc-prog i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #7fae45, #9be8ff); transition: width 0.4s linear; }
+.inc-status.ready { border-color: rgba(190, 240, 140, 0.55); background: rgba(127, 174, 69, 0.2); }
+.inc-status.ready button { border-color: rgba(190, 240, 140, 0.7); background: linear-gradient(180deg, #7fae45, #4f7c2e); color: #fff; }
+@media (max-width: 420px) { .craft-tabs .ctab { font-size: 11.5px; padding: 0 2px; } }
 
 /* 20261225a: 좁은 세로 화면에서 상단 좌·우 HUD(체력+방어력 ↔ 🎒🔨⛵🦕🔊) 겹침 방지 */
 @media (max-width: 520px) {

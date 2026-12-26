@@ -1,5 +1,5 @@
 // DINO TAMER — 탐험가 플레이어 모델 (걷기·공격·탑승 자세)
-import THREE from './three.js?v=20261226a';
+import THREE from './three.js?v=20261226b';
 
 // iOS Safari는 viewport user-scalable=no를 무시하므로 터치 이벤트 레벨에서 더블탭·핀치 확대를 완전 차단한다.
 // (index.html 인라인 가드 + style.css touch-action + 본 가드의 3중 방어)
@@ -107,6 +107,32 @@ function buildHeldItem(kind) {
     part(new THREE.CylinderGeometry(0.045, 0.045, 0.065, 7), 0xc9a66b, 0, 0.34, 0.04, { roughness: 0.85, rot: [0.18, 0, 0.1] });
     // 손에서 바깥쪽 위로 비스듬히 들려 자루와 돌날이 실루엣으로 또렷하게 보이게
     g.rotation.set(0.06, 0.12, -0.88);
+  } else if (kind === 'syringe' || kind === 'serum_rex' || kind === 'serum_raptor' || kind === 'serum_indo') {
+    // 20261226b: 💉 주사기 — 빈 주사기(하늘빛 유리통)·혈청 주사기(채취한 혈청 색 액체가 든 주사기)
+    const serumCol = kind === 'serum_rex' ? 0xe24a3c : kind === 'serum_raptor' ? 0x4fc95a : kind === 'serum_indo' ? 0xa65be0 : 0;
+    part(new THREE.BoxGeometry(0.09, 0.3, 0.09), 0xcfe9f5, 0, 0.1, 0.05, { roughness: 0.3, metalness: 0.1, flat: true, rot: [0.12, 0, 0] });
+    part(new THREE.BoxGeometry(0.13, 0.035, 0.13), 0x8fa6b2, 0, -0.06, 0.02, { roughness: 0.5, flat: true });
+    part(new THREE.BoxGeometry(0.045, 0.16, 0.045), 0x6c7a85, 0, -0.15, 0.0, { roughness: 0.5, flat: true });
+    part(new THREE.BoxGeometry(0.14, 0.035, 0.14), 0x5f6b75, 0, -0.235, 0.0, { roughness: 0.5, flat: true });
+    part(new THREE.BoxGeometry(0.1, 0.05, 0.1), 0x7fa6b8, 0, 0.27, 0.075, { roughness: 0.4, flat: true });
+    part(new THREE.BoxGeometry(0.024, 0.17, 0.024), 0xd7dde2, 0, 0.38, 0.09, { roughness: 0.25, metalness: 0.7, flat: true });
+    if (serumCol) {
+      part(new THREE.BoxGeometry(0.062, 0.2, 0.062), serumCol, 0, 0.1, 0.05, { roughness: 0.3, emissive: serumCol, ei: 0.5, flat: true });
+      part(new THREE.BoxGeometry(0.032, 0.1, 0.032), serumCol, 0, -0.02, 0.0, { roughness: 0.3, emissive: serumCol, ei: 0.35, flat: true });
+    }
+    g.rotation.set(0.1, 0.15, -0.35);
+  } else if (kind === 'egg_dino' || kind === 'egg_indominus' || kind === 'egg_indoraptor' || kind === 'egg_scorpios') {
+    // 20261226b: 🥚 알 — 하이브리드 알은 종별 색·발광 균열이 있는 큰 네모 알
+    const shell = kind === 'egg_dino' ? 0xf5eedc : kind === 'egg_indominus' ? 0xe9e6dc : kind === 'egg_indoraptor' ? 0x2d2b30 : 0x6b4a2c;
+    const spotCol = kind === 'egg_dino' ? 0x9a7b4e : kind === 'egg_indominus' ? 0x7fe8ff : kind === 'egg_indoraptor' ? 0xffc94a : 0x8dff5a;
+    const sc = kind === 'egg_dino' ? 0.52 : 0.72;
+    part(new THREE.BoxGeometry(0.3 * sc, 0.4 * sc, 0.3 * sc), shell, 0, 0.14 * sc + 0.03, 0.05, { roughness: 0.65, flat: true });
+    part(new THREE.BoxGeometry(0.19 * sc, 0.12 * sc, 0.19 * sc), shell, 0, 0.36 * sc + 0.03, 0.05, { roughness: 0.65, flat: true });
+    const spot = kind === 'egg_dino' ? { roughness: 0.8, flat: true } : { roughness: 0.3, emissive: spotCol, ei: 0.85, flat: true };
+    for (const [sx, sy, sz] of [[0.075, 0.08, 0.155], [-0.07, -0.03, 0.155], [0.02, 0.19, 0.155], [-0.08, -0.12, 0.05], [0.15, -0.04, 0.05]]) {
+      part(new THREE.BoxGeometry(0.07 * sc, 0.07 * sc, 0.03), spotCol, sx * sc * 1.5, (0.14 + sy) * sc + 0.03, sz * sc * 1.5 + (sz > 0.1 ? 0.05 : 0.05), spot);
+    }
+    g.rotation.set(0.08, 0.2, -0.12);
   }
   return g;
 }
@@ -206,7 +232,7 @@ export function buildExplorer() {
   heldGroup.visible = false;
   armR.el.add(heldGroup);
   const heldMeshes = {};
-  for (const k of ['meat', 'fish', 'plant', 'wood', 'stone', 'saddle', 'axe']) {
+  for (const k of ['meat', 'fish', 'plant', 'wood', 'stone', 'saddle', 'axe', 'syringe', 'serum_rex', 'serum_raptor', 'serum_indo', 'egg_dino', 'egg_indominus', 'egg_indoraptor', 'egg_scorpios']) {
     const item = buildHeldItem(k);
     item.visible = false;
     heldGroup.add(item);

@@ -10,7 +10,7 @@
 <meta name="description" content="DINO TAMER — 선사시대 공룡·익룡·해양생물을 길들이고 타고 다니는 3D 오픈 월드 모바일 게임" />
 <title>DINO TAMER · 3D 공룡 길들이기</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦖</text></svg>" />
-<link rel="stylesheet" href="./style.css?v=20261226a" />
+<link rel="stylesheet" href="./style.css?v=20261226b" />
 <script>
 // iOS Safari 더블탭·핀치 확대 1차 방어선 (모듈 로드 전부터 즉시 차단)
 (function () {
@@ -133,17 +133,19 @@
   <div id="craft-panel" class="hidden" role="dialog" aria-label="제작과 가방">
     <div class="panel-box">
       <header class="panel-head">
-        <b>🔨 제작 · 🎒 가방·장비</b>
+        <b>🔨 제작 · 🎒 가방 · 🧬 인큐베이터</b>
         <button id="craft-close" type="button" aria-label="닫기">✕</button>
       </header>
       <div id="craft-tabs" class="craft-tabs">
         <button type="button" class="ctab active" data-tab="craft">🔨 제작</button>
         <button type="button" class="ctab" data-tab="bag">🎒 가방·장비</button>
+        <button type="button" class="ctab" data-tab="incubator">🧬 인큐베이터</button>
       </div>
       <div id="craft-res" class="craft-res"></div>
       <div id="craft-list" class="craft-list"></div>
       <div id="bag-list" class="bag-list hidden"></div>
-      <p class="craft-tip">🪨 돌을 들고 🌳 나무·🪨 바위를 탭하면 빠르게 캐요! 🎒 가방에서 아이템을 핫바로 꺼내거나 다시 넣을 수 있어요.</p>
+      <div id="incubator-list" class="incubator-list hidden"></div>
+      <p class="craft-tip">🪨 돌을 들고 🌳 나무·🪨 바위를 탭하면 빠르게 채요! 💉 빈 주사기로 공룡을 탭해 🧪 혈청을 모으고, 🧬 인큐베이터에서 🥚 공룡알 + 🧪 혈청으로 하이브리드 알을 배양→알을 땅에 설치해 30분 뒤 부화!</p>
     </div>
   </div>
 
@@ -204,6 +206,6 @@
   <div id="flash"></div>
   <div id="fatal" class="hidden"><div><b>게임을 불러오지 못했어요</b><p id="fatal-msg"></p><button id="fatal-retry" type="button">다시 시도</button></div></div>
 </div>
-<script type="module" src="./src/main.js?v=20261226a"></script>
+<script type="module" src="./src/main.js?v=20261226b"></script>
 </body>
 </html>
