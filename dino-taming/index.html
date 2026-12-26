@@ -10,7 +10,7 @@
 <meta name="description" content="DINO TAMER — 선사시대 공룡·익룡·해양생물을 길들이고 타고 다니는 3D 오픈 월드 모바일 게임" />
 <title>DINO TAMER · 3D 공룡 길들이기</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🦖</text></svg>" />
-<link rel="stylesheet" href="./style.css?v=20261226b" />
+<link rel="stylesheet" href="./style.css?v=20261226c" />
 <script>
 // iOS Safari 더블탭·핀치 확대 1차 방어선 (모듈 로드 전부터 즉시 차단)
 (function () {
@@ -72,6 +72,7 @@
       <button id="btn-craft" type="button" aria-label="제작"><span>🔨</span></button>
       <button id="btn-boat" type="button" aria-label="배 부르기/타기"><span>⛵</span></button>
       <button id="btn-party" type="button" aria-label="파티·도감"><span>🦕</span><b id="party-count">0</b></button>
+      <button id="btn-multi-hud" type="button" aria-label="멀티플레이"><span>👥</span><b id="net-count" class="hidden">1</b></button>
       <button id="btn-mute" type="button" aria-label="소리 켜기/끄기">🔊</button>
     </div>
 
@@ -103,6 +104,15 @@
       <button id="rb-down" class="rnd sm hidden" type="button" aria-label="하강"><span class="ico">⬇️</span></button>
       <button id="rb-skill" class="rnd md" type="button" aria-label="스킬"><span class="ico">✨</span><em class="cdt"></em></button>
       <button id="rb-off" class="rnd sm" type="button" aria-label="내리기"><span class="ico">⬇</span><span class="lb">내리기</span></button>
+    </div>
+
+    <!-- 20261226c: 멀티 방에 있을 때만 보이는 퀵 이모지 바 -->
+    <div id="emoji-bar" class="hidden" role="toolbar" aria-label="퀵 이모지">
+      <button type="button" data-emoji="👋" aria-label="손 흔들기">👋</button>
+      <button type="button" data-emoji="🦖" aria-label="공룡">🦖</button>
+      <button type="button" data-emoji="🥚" aria-label="알">🥚</button>
+      <button type="button" data-emoji="⚔️" aria-label="전투">⚔️</button>
+      <button type="button" data-emoji="🍖" aria-label="고기">🍖</button>
     </div>
   </div>
 
@@ -160,6 +170,46 @@
     </div>
   </div>
 
+  <!-- ── 👥 멀티플레이 모달 (20261226c) ─────────────── -->
+  <div id="multi-panel" class="hidden" role="dialog" aria-label="멀티플레이">
+    <div class="panel-box multi-box">
+      <header class="panel-head">
+        <b>👥 멀티플레이</b>
+        <button id="multi-close" type="button" aria-label="닫기">✕</button>
+      </header>
+      <div class="multi-body">
+        <div class="multi-status-row">
+          <span id="multi-dot" class="net-dot solo"></span>
+          <span id="multi-status">솔로 플레이 중</span>
+        </div>
+        <label class="multi-field" for="multi-name">
+          <span>닉네임</span>
+          <input id="multi-name" type="text" maxlength="12" placeholder="닉네임" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" />
+        </label>
+        <div id="multi-room-card" class="multi-room hidden">
+          <div class="multi-code-row">
+            <div class="room-code"><em>ROOM CODE</em><b id="multi-code">----</b></div>
+            <button id="multi-copy" class="mp-btn light" type="button">🔗 링크 복사</button>
+          </div>
+          <input id="multi-link" class="multi-link" type="text" readonly aria-label="초대 링크" />
+          <div class="multi-peers" id="multi-peers"></div>
+          <div class="multi-room-btns">
+            <button id="multi-play" class="mp-btn primary hidden" type="button">▶ 이 방으로 플레이 시작</button>
+            <button id="multi-leave" class="mp-btn red" type="button">나가기</button>
+          </div>
+        </div>
+        <div id="multi-solo-box">
+          <button id="multi-create" class="mp-btn primary" type="button">🏠 방 만들기</button>
+          <div class="multi-join-row">
+            <input id="multi-room-input" type="text" maxlength="4" placeholder="방 코드 4자리" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="go" aria-label="방 코드 4자리" />
+            <button id="multi-join" class="mp-btn blue" type="button">입장</button>
+          </div>
+        </div>
+        <p class="multi-hint" id="multi-hint">방 만들기를 누르면 4자리 코드와 초대 링크가 생겨! 링크를 보내면 친구·가족이 같은 방에 자동으로 들어와.</p>
+      </div>
+    </div>
+  </div>
+
   <!-- ── 시작 화면 ───────────────────────────────────── -->
   <div id="start" class="screen">
     <div class="start-inner">
@@ -190,6 +240,11 @@
           <p class="sa-note" id="world-note">아직 저장된 월드가 없어요!</p>
         </div>
       </div>
+      <!-- 20261226c: 👥 멀티 — 방 코드로 친구·가족과 실시간 탐험 (기존 ▶ 플레이 / 🌍 내 월드는 그대로) -->
+      <button id="btn-multi" class="start-btn multi" type="button">
+        <span class="sa-main"><em class="sa-ico">👥</em><b class="sa-t">멀티</b></span>
+        <span class="sa-sub" id="start-multi-note">방 코드로 친구·가족과 실시간 탐험</span>
+      </button>
       <p class="start-foot">왼쪽 조이스틱 이동 · 드래그 카메라 · 대상 탭 상호작용 · 🔨 상단 제작 (PC: WASD / Space 공격 / E 교감 / F 스킬 / Q 탑승 / C 제작)</p>
     </div>
   </div>
@@ -206,6 +261,6 @@
   <div id="flash"></div>
   <div id="fatal" class="hidden"><div><b>게임을 불러오지 못했어요</b><p id="fatal-msg"></p><button id="fatal-retry" type="button">다시 시도</button></div></div>
 </div>
-<script type="module" src="./src/main.js?v=20261226b"></script>
+<script type="module" src="./src/main.js?v=20261226c"></script>
 </body>
 </html>

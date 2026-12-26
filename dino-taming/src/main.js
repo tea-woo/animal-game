@@ -1,16 +1,17 @@
 // DINO TAMER — 메인 게임 루프 (탐험·채집·길들이기·탑승·스킬·성격 AI·바이옴·해양)
-import THREE from './three.js?v=20261226b';
-import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261226b';
+import THREE from './three.js?v=20261226c';
+import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261226c';
 import {
   buildWorld, heightAt, biomeAt, WORLD, BIOMES, isDeepWater, riverDist, RIVER,
   makeCarrot, makeCabbage, makePumpkin, makeBerryBush, makeFernShoot, makeAvocado,
   makePine, makeBroadleaf, makePalm, makeDeadTree, makeRock, makeDinoEggNest, makeHybridEgg,
-} from './world.js?v=20261226b';
-import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261226b';
-import { buildDino } from './dinomodels.js?v=20261226b';
-import { buildExplorer, installZoomGuards } from './player.js?v=20261226b';
-import { Sfx } from './audio.js?v=20261226b';
-import { heartTexture, glowTexture } from './textures.js?v=20261226b';
+} from './world.js?v=20261226c';
+import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261226c';
+import { buildDino } from './dinomodels.js?v=20261226c';
+import { buildExplorer, installZoomGuards } from './player.js?v=20261226c';
+import { Sfx } from './audio.js?v=20261226c';
+import { heartTexture, glowTexture } from './textures.js?v=20261226c';
+import { Net, BROKERS, TOPIC_ROOT, makeRoomCode, sanitizeRoom, isValidRoom, sanitizeName, roomFromUrl, inviteLink, colorForId, PEER_COLORS, APP_VERSION, NAME_MAX } from './net.js?v=20261226c';
 
 /* ── 전역 상태 ───────────────────────────────────────── */
 let renderer, scene, camera, world, sfx, explorer;
@@ -40,6 +41,10 @@ const player = {
 const wilds = [], party = [], foods = [], pickups = [], nodes = [], fx = [], floaters = [];
 const cooldowns = { attack: 0, bond: 0, food: 0, mount: 0, feed: 0, serum: 0 };
 let focus = null;
+// 20261226c: 실시간 멀티플레이 — 방 세션(net)과 원격 플레이어 아바타(remotes)
+let net = null;
+const remotes = new Map();
+let multiOpen = false;
 const input = { joyActive: false, joyId: null, jx: 0, jy: 0, up: false, down: false, sprintBtn: false, sprintKey: false, keys: {} };
 // 확장 대륙(1,600m)에 맞춘 이동 밸런스 상수
 const MAP_SPEED = 1.45;        // 탑승·비행·동료 이동 배율 (기존 대비)
@@ -771,16 +776,14 @@ const ITEMS = {
   rope: { name: '로프', icon: '🪢', cat: 'tool', use: '길들인 공룡을 탭하면 곁으로 부르기', recipe: { cost: { fiber: 3 } } },
   rod: { name: '낚싯대', icon: '🎣', cat: 'tool', use: '물가에서 생선을 낚아 채집 (제작 재료)', recipe: { cost: { wood: 2, fiber: 2 } } },
   // 20261226b: 유전자 공학 — 빈 주사기로 공룡을 탭하면 그 공룡의 혈청 주사기로 변한다 (빈 주사기 1개 소모)
-  syringe: { name: '빈 주사기', icon: '💉', cat: 'tool', use: '들고 공룡을 탭해 혈청 주사기로 채취 — 🦖 티렉스 · 랩터 · 인도미누스', recipe: { cost: { wood: 2, iron: 1, flint: 1 } } },
+  syringe: { name: '빈 주사기', icon: '💉', cat: 'tool', use: '들고 일반 공룡을 탭해 혈청 주사기로 채취 — 🦖 티렉스 · 랩터 (야생·길들인 동료 모두, 하이브리드 공룡은 불가)', recipe: { cost: { wood: 2, iron: 1, flint: 1 } } },
   // 안장·특수 (4)
   saddle: { name: '안장', icon: '🐴', cat: 'special', use: '길들인 공룡에게 장착 → 탑승', recipe: { cost: { wood: 3, stone: 2 } } },
   pro_saddle: { name: '고급 강철 안장', icon: '🏇', cat: 'special', use: '튼튼한 강철 안장 — 소지 중 탑승 데미지 20% 감소', recipe: { cost: { iron: 3, hide: 2 } } },
   scanner: { name: '쥬라기 스캐너', icon: '📡', cat: 'special', use: '들고 공룡을 탭해 상태·약화·길들이기를 스캔', recipe: { cost: { crystal: 1, iron: 1, feather: 1 } } },
   campfire: { name: '모닥불', icon: '🏕️', cat: 'special', use: '사용하면 체력 30 회복', recipe: { cost: { wood: 2, flint: 1 } }, consume: 'heal' },
-  // 20261226b: 혈청 주사기 3종 — 제작 불가! 💉 빈 주사기를 들고 자연의 공룡을 탭해야만 얻는다
-  serum_rex: { name: '티렉스 혈청', icon: '🧪', cat: 'special', use: '🥚 인큐베이터 배양 재료 — 인도미누스 알·인도랩터 알·스콜피오스 알 (🦖 티렉스에게서 채취)' },
-  serum_raptor: { name: '랩터 혈청', icon: '🧪', cat: 'special', use: '🥚 인큐베이터 배양 재료 — 인도미누스 알·인도랩터 알 (🦖 랩터에게서 채취)' },
-  serum_indo: { name: '인도미누스 혈청', icon: '🧪', cat: 'special', use: '🥚 인큐베이터 배양 재료 — 인도랩터 알 (인도미누스에게서 채취)' },
+  // 20261226c: 혈청 주사기 — 제작 불가! 💉 빈 주사기를 들고 일반 공룡을 탭하면 그 공룡 이름의 고유 혈청(serum_<종>)을 얻는다
+  //   아래 ITEMS 정의 직후에 비-하이브리드 51종 전체의 혈청이 자동 등록된다 (하이브리드 3종·serum_indo·serum_dino 없음)
   // 20261226b: 자연 공룡알(둥지에서 빈손 탭으로 획득)과 인큐베이터 배양 결과물인 하이브리드 알 3종
   egg_dino: { name: '공룡알', icon: '🥚', cat: 'res', use: '🧬 인큐베이터 배양 재료 (자연 둥지에서 빈손으로 탭해 획득)' },
   egg_indominus: { name: '인도미누스 알', icon: '🥚', cat: 'special', use: '들고 땅을 탭해 설치 — 30분 뒤 인도미누스 렉스로 부화!' },
@@ -802,6 +805,33 @@ const ITEMS = {
   explorer_pack: { name: '탐험가 배낭', icon: '🧳', cat: 'pack', pack: 40, use: '가방 한도 +40', recipe: { cost: { hide: 3, fiber: 3, iron: 1 } } },
   mega_pack: { name: '쥬라기 대형 배낭', icon: '🎒', cat: 'pack', pack: 80, use: '가방 한도 +80', recipe: { cost: { hide: 4, iron: 2, crystal: 1 } } },
 };
+/* ── 20261226c: 고유 혈청 51종 자동 등록 — 모든 비-하이브리드 공룡은 자기 이름의 혈청을 가진다 ──
+   serum_<종> / "${sp.name} 혈청" · 예외: rex→serum_rex '티렉스 혈청', raptor→serum_raptor '랩터 혈청', carnotaurus→serum_carno '카르노타우루스 혈청'
+   하이브리드 3종(indominus·indoraptor·scorpios)은 혈청이 없다 */
+const HYBRID_SPECIES = ['indominus', 'indoraptor', 'scorpios'];
+function serumIdOf(speciesId) {
+  if (!speciesId || HYBRID_SPECIES.includes(speciesId) || !SPECIES[speciesId]) return null;
+  return speciesId === 'carnotaurus' ? 'serum_carno' : `serum_${speciesId}`;
+}
+function serumNameOf(sp, sid) {
+  if (sid === 'serum_rex') return '티렉스 혈청';
+  if (sid === 'serum_raptor') return '랩터 혈청';
+  return `${sp.name} 혈청`;
+}
+const SERUM_IDS = [];
+for (const sp of SPECIES_LIST) {
+  const sid = serumIdOf(sp.id);
+  if (!sid) continue;
+  if (!SERUM_IDS.includes(sid)) SERUM_IDS.push(sid);
+  if (!ITEMS[sid]) {
+    ITEMS[sid] = {
+      name: serumNameOf(sp, sid), icon: '🧪', cat: 'special',
+      use: `🥚 인큐베이터 배양 재료 — 티렉스 혈청 필수 + 다른 공룡 혈청 1 (${sp.name}에게서 채취 — 야생·길들인 동료 모두)`,
+    };
+  }
+}
+// 인도미누스/인도랩터/스콜피오스의 알은 서로 섞어서는 안 된다 — 하이브리드 종 이름의 혈청은 목록에 없다
+const OTHER_SERUMS = SERUM_IDS.filter((id) => id !== 'serum_rex');
 const CAT_LABEL = { res: '🪨 자원·소재', food: '🍖 먹이·약', tool: '🛠️ 도구·무기', armor: '🛡️ 방어구', pack: '🎒 배낭', special: '✨ 안장·특수·유전' };
 const CAT_ORDER = ['res', 'food', 'tool', 'armor', 'pack', 'special'];
 const BASE_BAG = 30;
@@ -927,18 +957,21 @@ function renderBag() {
    흐름: 🔨 빈 주사기 제작 → 💉 들고 자연(야생) 공룡 탭(빈 주사기 1개 → 혈청 주사기 1개)
         → 🥚 자연 둥지 공룡알을 빈손으로 탭해 획득 → 🧬 인큐베이터(알 + 혈청) 60초 배양 → 수령하기
         → 알을 들고 땅을 탭해 설치 → 30분(실시간 Date.now()) 뒤 그 자리에서 하이브리드 동료 부화 */
-const SERUM_EXTRACT = {
-  rex: { id: 'serum_rex', label: '티렉스 혈청 주사기' },
-  raptor: { id: 'serum_raptor', label: '랩터 혈청 주사기' },
-  atrociraptor: { id: 'serum_raptor', label: '랩터 혈청 주사기' },
-  pyroraptor: { id: 'serum_raptor', label: '랩터 혈청 주사기' },
-  indominus: { id: 'serum_indo', label: '인도미누스 혈청 주사기' },
-};
-// 인큐베이터 배양 — 오직 🥚 공룡알 + 🧪 혈청만. 모든 하이브리드 알에는 티렉스 혈청이 들어간다
+const SERUM_EXTRACT = {};
+for (const sp of SPECIES_LIST) {
+  const sid = serumIdOf(sp.id);
+  if (sid) SERUM_EXTRACT[sp.id] = { id: sid, label: `${ITEMS[sid].name} 주사기` };
+}
+// 탭한 공룡 종 → 채취되는 혈청 (하이브리드 3종은 null = 채취 불가, 야생·길들인 동료 구분 없음)
+function serumForSpecies(spId) {
+  if (!spId || HYBRID_IDS.includes(spId)) return null;
+  return SERUM_EXTRACT[spId] || null;
+}
+// 인큐베이터 배양 — 🥚 공룡알 1 + 🧪 티렉스 혈청 1(필수) + 다른 일반 공룡 혈청 1개(자기 종 이름의 serum_* 중 아무거나)
 const HYBRID_INCUBATE = [
-  { id: 'indominus', egg: 'egg_indominus', desc: '티렉스의 힘과 랩터의 민첩함을 합친 최상위 하이브리드.', costs: [{ egg_dino: 1, serum_rex: 1, serum_raptor: 1 }] },
-  { id: 'indoraptor', egg: 'egg_indoraptor', desc: '인도미누스의 유전자에 랩터를 더한 어둠의 사냥꾼.', costs: [{ egg_dino: 1, serum_rex: 1, serum_indo: 1, serum_raptor: 1 }] },
-  { id: 'scorpios', egg: 'egg_scorpios', desc: '독침 꼬리를 지닌 하이브리드 — 티렉스 혈청을 듬뿍 담았다.', costs: [{ egg_dino: 1, serum_rex: 2 }] },
+  { id: 'indominus', egg: 'egg_indominus', desc: '티렉스의 힘과 랩터의 민첩함을 합친 최상위 하이브리드.' },
+  { id: 'indoraptor', egg: 'egg_indoraptor', desc: '티렉스 혈청에 다른 공룡 혈청을 더한 어둠의 사냥꾼.' },
+  { id: 'scorpios', egg: 'egg_scorpios', desc: '독침 꼬리를 지닌 하이브리드 — 티렉스 혈청과 다른 공룡 혈청을 담았다.' },
 ];
 const INCUBATE_MS = 60 * 1000;            // 인큐베이터 배양 60초 (실시간)
 const HYBRID_HATCH_MS = 30 * 60 * 1000;   // 바닥 설치 후 부화까지 정확히 30분 (실시간)
@@ -955,7 +988,21 @@ function fmtRemain(ms) {
   const s = Math.max(0, Math.ceil(ms / 1000));
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
-function incubateCostFor(h) { return h.costs.find((c) => Object.entries(c).every(([k, v]) => invCount(k) >= v)) || null; }
+// 20261226c: 배양 비용 — 공룡알 1 + 티렉스 혈청 1(필수) + 가진 다른 일반 공룡 혈청 1개(자동 선택)
+function incubateCostFor(h) {
+  if (!h || (player.inv.egg_dino || 0) < 1 || (player.inv.serum_rex || 0) < 1) return null;
+  for (const s of OTHER_SERUMS) if ((player.inv[s] || 0) >= 1) return { egg_dino: 1, serum_rex: 1, [s]: 1 };
+  return null;
+}
+function incubatorCostHtml(h) {
+  const eggN = invCount('egg_dino'), rexN = invCount('serum_rex');
+  const cost = incubateCostFor(h);
+  const extraId = cost ? Object.keys(cost).find((k) => k !== 'egg_dino' && k !== 'serum_rex') : null;
+  const extraHave = OTHER_SERUMS.map((s) => [s, invCount(s)]).filter(([, n]) => n > 0);
+  const extraTxt = extraId ? `${ITEMS[extraId].name} 1/1` : (extraHave.length ? extraHave.map(([s, n]) => `${ITEMS[s].name} ${n}/1`).join(' · ') : '다른 공룡 혈청 0/1');
+  return `<div class="ci-cost"><i class="${eggN >= 1 ? 'ok' : 'lack'}">🥚 공룡알 ${eggN}/1</i><i class="${rexN >= 1 ? 'ok' : 'lack'}">🧪 티렉스 혈청 ${rexN}/1</i><i class="${extraId ? 'ok' : 'lack'}">🧪 ${extraTxt}</i></div>`
+    + `<div class="ci-cost"><em class="inc-or">다른 공룡 혈청</em><span style="font-size:10.5px;opacity:.82">랩터·카르노·트리케 등 일반 공룡 혈청 중 아무거나 1개 (가진 것 자동 사용)</span></div>`;
+}
 function renderIncubator() {
   if (!dom.incubatorList) return;
   dom.incubatorList.classList.remove('hidden');
@@ -985,10 +1032,10 @@ function renderIncubator() {
     </div>`;
   } else {
     app.incUiKey = '';
-    html += `<div class="inc-head">🧬 인큐베이터 가동 준비 완료! <b>🥚 공룡알 + 🧪 혈청</b>을 넣고 60초 배양하면 하이브리드 알이 완성돼요.</div>`;
+    html += `<div class="inc-head">🧬 인큐베이터 가동 준비 완료! <b>🥚 공룡알 1 + 🧪 티렉스 혈청 1(필수) + 다른 공룡 혈청 1</b>(랩터·카르노·일반 공룡 중 아무거나)을 넣고 60초 배양하면 하이브리드 알이 완성돼요.</div>`;
     for (const h of HYBRID_INCUBATE) {
       const ok = !!incubateCostFor(h);
-      const rows = h.costs.map((c, i) => `<div class="ci-cost">${i > 0 ? '<em class="inc-or">또는</em>' : ''}${costHtml(c)}</div>`).join('');
+      const rows = incubatorCostHtml(h);
       html += `<div class="craft-item inc-recipe${ok ? ' ready' : ''}">
       <span class="ci-em">🥚</span>
       <div class="ci-nm"><b>${ITEMS[h.egg].name}</b><span>${h.desc}</span>${rows}</div>
@@ -996,7 +1043,7 @@ function renderIncubator() {
     </div>`;
     }
   }
-  html += `<p class="craft-tip">💉 빈 주사기를 들고 🦖 야생 티렉스·랩터를 탭하면 🧪 혈청이 돼요 (인도미누스는 부화한 동료에게서도 채취!). 🥚 공룡알은 자연 둥지에서 빈손으로 탭해 주워요. 배양이 끝나 수령한 알은 손에 들고 땅을 탭해 설치 — 30분 뒤 부화!</p>`;
+  html += `<p class="craft-tip">💉 빈 주사기를 들고 아무 일반 공룡(티렉스·랩터·카르노·트리케 등 51종)을 탭하면 그 공룡 이름의 🧪 혈청이 돼요 (야생이든 길들인 동료든 OK — 하이브리드 공룡에게서는 채취 불가!). 🥚 공룡알은 자연 둥지에서 빈손으로 탭해 주워요. 배양이 끝나 수령한 알은 손에 들고 땅을 탭해 설치 — 30분 뒤 부화!</p>`;
   dom.incubatorList.innerHTML = html;
   dom.incubatorList.querySelectorAll('button[data-incubate]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); startIncubation(b.dataset.incubate); }));
   dom.incubatorList.querySelectorAll('button[data-collect]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); collectIncubatedEgg(); }));
@@ -1074,6 +1121,8 @@ function placeHeldEggAt(eggId, x, z) {
   toast(`🥚 ${ITEMS[eggId].name} 설치! 부화까지 ${fmtRemain(pg.hatchAt - Date.now())} 남았어! 🥚`, 2.8);
   sfx.bond(); updateInvHUD(); if (app.craftOpen) renderCraft();
   saveWorld('place-egg');
+  // 20261226c: 같은 방 친구들에게 알 설치 소식을 알린다 (가벼운 협동 이벤트)
+  if (net && net.room) net.sendEggPlaced(eggId, pg.x, pg.z);
   return pg;
 }
 // 화면 탭 좌표 → 지면 교차점 (카메라 광선을 따라가며 지형 높이 아래로 내려가는 첫 지점)
@@ -1187,6 +1236,8 @@ function hatchPlacedEgg(pg) {
   sfx.tame();
   if (e) toast(`🥚💥 알이 부화했다! 🎉 유아기 ${sp ? sp.name : '하이브리드'}이(가) 태어났다! 1시간 뒤 다 자라!`, 3.2);
   saveWorld('egg-hatch');
+  // 20261226c: 부화 소식을 같은 방에 방송
+  if (net && net.room) net.sendEggHatched(pg.egg, pg.x, pg.z, pg.hybrid);
   return e;
 }
 function updatePlacedEggs(now = Date.now()) {
@@ -1199,14 +1250,15 @@ function updatePlacedEggs(now = Date.now()) {
   return hatched;
 }
 // 💉 빈 주사기를 들고 공룡을 탭하면 빈 주사기 1개가 그 공룡의 혈청 주사기 1개로 바뀐다
+//   20261226c: 일반 공룡(티렉스·랩터)은 야생·길들인 동료 모두 채취 가능 / 하이브리드 공룡(indominus·indoraptor·scorpios)은 불가
 function extractSerum(e) {
   if (!e || !e.sp) return false;
-  const info = SERUM_EXTRACT[e.sp.id];
   const dist = Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z) - e.radius;
   if (dist > 5.5) { toast('💉 조금 더 가까이 다가가 주사기를 대 주세요!', 1.8); sfx.deny(); return true; }
-  if (!info) { toast('이 공룡은 아직 추출할 수 없는 혈청이야! 티렉스나 랩터를 탭해 봐', 2.6); sfx.deny(); return true; }
-  // 혈청은 자연(야생) 공룡에게서만 — 단, 인도미누스는 부화한 동료에게서도 채취 가능
-  if (e.tamed && e.sp.id !== 'indominus') { toast('🧪 혈청은 자연(야생)의 공룡에게서 채취해! (인도미누스만 부화한 동료에게서도 채취 가능)', 2.8); sfx.deny(); return true; }
+  // 하이브리드 공룡에게서는 혈청을 채취할 수 없다 (하이브리드 공룡 혈청은 사용 불가)
+  if (HYBRID_IDS.includes(e.sp.id)) { toast('🚫 하이브리드 공룡 혈청은 채취할 수 없어! 티렉스·랩터·카르노 등 일반 공룡을 탭해 봐', 2.8); sfx.deny(); return true; }
+  const info = serumForSpecies(e.sp.id);
+  if (!info) { toast('이 공룡에게서는 혈청을 채취할 수 없어! 티렉스·랩터·카르노 등 일반 공룡을 탭해 봐', 2.6); sfx.deny(); return true; }
   if ((player.inv.syringe || 0) <= 0) { toast('💉 빈 주사기가 없어요! 🔨 제작에서 만들어 주세요', 2.0); sfx.deny(); return true; }
   if (cooldowns.serum > 0) { toast('💉 주사기 정비 중… 잠깐만!', 1.2); sfx.deny(); return true; }
   player.inv.syringe--; cooldowns.serum = 1.0;
@@ -3034,7 +3086,7 @@ function heldMelee(e, held) {
   return true;
 }
 function handleHeldOnDino(e, held) {
-  // 20261226b: 유아기 하이브리드는 다 자랄 때까지 길들이기·탑승·먹이 주기 불가 (💉 주사기만 허용 — 인도미누스 혈청)
+  // 20261226b: 유아기 하이브리드는 다 자랄 때까지 길들이기·탑승·먹이 주기 불가 (💉 주사기만 허용 — 20261226c부터 하이브리드는 혈청 채취도 불가 안내)
   if (e.stage === 'baby' && held !== 'syringe') { toast(babyMsg(e), 2.2); sfx.deny(); return true; }
   if (isFoodItem(held)) {
     const dt = dietOfHeld(held);
@@ -3225,6 +3277,7 @@ function tick(dt, skipRender = false) {
     updateFocus();
     updateHUD(dt);
     updateTags();
+    updateRemotes(dt); // 20261226c: 같은 방 원격 플레이어 아바타 보간·애니메이션
     // 자동 저장: 플레이 중 5초마다 (주요 이벤트 저장은 각 동작에서 호출)
     if (!app.manual && app.ready) {
       app.saveT += dt;
@@ -3304,6 +3357,58 @@ function pickSpawnPoint(prev = app.spawn) {
   }
   // 안전망: 그래도 못 찾으면 중앙 야영지
   return { x: 0, z: 0, zone: 'plains', zoneName: '초원', biome: 'plains', biomeName: '초원' };
+}
+/* ── 20261226c: 멀티 방 시작 지점 — 같은 방 친구들과 같은 자리에서 출발한다 ──
+   · 이미 놀고 있는 친구(최근 state 수신)가 있으면 그 곁
+   · 아니면 방 코드로 정해지는 같은 야영지 (누가 먼저 들어와도 같은 자리 → 만나기 쉽다)
+   · 지형·야생 배치는 결정론적이라 기기끼리 좌표가 그대로 통한다 */
+function roomSeed(code) {
+  let h = 2166136261;
+  const s = String(code || '');
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  return h >>> 0;
+}
+function pickRoomSpawn(code) {
+  const rng = mulberry32(roomSeed(code));
+  const totalW = SPAWN_ZONES.reduce((s, z) => s + z.weight, 0);
+  for (let attempt = 0; attempt < 30; attempt++) {
+    let r = rng() * totalW, zone = SPAWN_ZONES[0];
+    for (const z of SPAWN_ZONES) { if (r < z.weight) { zone = z; break; } r -= z.weight; }
+    for (let k = 0; k < 100; k++) {
+      const a = rng() * TAU;
+      let p;
+      if (zone.id === 'plains') { const d = 60 + Math.sqrt(rng()) * 600; p = { x: Math.cos(a) * d, z: Math.sin(a) * d }; }
+      else if (zone.id === 'highland') { const b = WORLD.volcano, d = 118 + rng() * 76; p = { x: b.x + Math.cos(a) * d, z: b.z + Math.sin(a) * d }; }
+      else { const b = WORLD[zone.id], d = Math.sqrt(rng()) * b.r * 0.82; p = { x: b.x + Math.cos(a) * d, z: b.z + Math.sin(a) * d }; }
+      if (spawnSpotOk(p.x, p.z, null)) {
+        const biome = biomeAt(p.x, p.z) || BIOMES.plains;
+        return { x: p.x, z: p.z, zone: zone.id, zoneName: zone.name, biome: biome.id, biomeName: biome.name, mpRoom: code };
+      }
+    }
+  }
+  return null;
+}
+function multiSpawnForRoom(baseSp) {
+  const room = net && net.room;
+  if (!room) return baseSp;
+  // 1) 이미 놀고 있는 친구가 있으면 그 곁에서 시작
+  let best = null, bestT = -1, bestName = '';
+  for (const av of remotes.values()) {
+    if (!av.seen || !av.snaps.length) continue;
+    const a = av.snaps[av.snaps.length - 1];
+    if (!isFinite(a.x) || !isFinite(a.z) || Math.hypot(a.x, a.z) > WORLD.playRadius - 12) continue;
+    if ((av.lastSeenAt || 0) > bestT) { bestT = av.lastSeenAt || 0; best = a; bestName = av.name; }
+  }
+  if (best) {
+    const q = findLandNear(best.x + 3.4, best.z + 2.4, 24);
+    if (isFinite(q.x) && Math.hypot(q.x, q.z) < WORLD.playRadius - 4) {
+      const b = biomeAt(q.x, q.z) || BIOMES.plains;
+      return { x: q.x, z: q.z, zone: baseSp.zone, zoneName: baseSp.zoneName, biome: b.id, biomeName: b.name, mpRoom: room, nearBuddy: bestName || true };
+    }
+  }
+  // 2) 방 코드로 정해지는 같은 야영지
+  const det = pickRoomSpawn(room);
+  return det || baseSp;
 }
 // 야영지·주변 초반 자원(채집물·작은 돌·나무/바위)을 선택한 스폰 지점 기준으로 재배치
 function placeStarterPickups(sx, sz) {
@@ -3444,7 +3549,8 @@ function loadWorld(saved = null) {
     player.yaw = isFinite(p.yaw) ? p.yaw : Math.PI;
     player.hp = clamp(isFinite(p.hp) ? p.hp : player.maxHp, 1, player.maxHp);
     player.inv = { ...START_INV };
-    if (p.inv) for (const k of Object.keys(p.inv)) { if (isFinite(p.inv[k])) player.inv[k] = Math.max(0, Math.round(p.inv[k])); }
+    // 20261226c: ITEMS에 없는 옛 아이템(예: 제거된 serum_indo)은 불러오지 않는다
+    if (p.inv) for (const k of Object.keys(p.inv)) { if (!ITEMS[k] || !isFinite(p.inv[k])) continue; player.inv[k] = Math.max(0, Math.round(p.inv[k])); }
     player.equip = { helm: null, chest: null, boots: null, pack: null };
     // 20261226b: serializeWorld()는 player.equip에 저장한다 — d.equip을 읽던 버그 수정 (옛 저장 호환을 위해 d.equip도 보조로 읽음)
     const eqSaved = p.equip || d.equip;
@@ -3577,7 +3683,9 @@ function enterPlay() {
 }
 // ▶ 플레이: 매번 다른 스폰 지점에서 새 월드 시작 (기존 저장은 새 월드로 덮어쓴다)
 function newWorld() {
-  const sp = pickSpawnPoint(app.spawn);
+  let sp = pickSpawnPoint(app.spawn);
+  // 20261226c: 멀티 방에서는 같은 방 친구들과 같은 자리(친구 곁 또는 방의 야영지)에서 시작
+  if (net && net.room) sp = multiSpawnForRoom(sp);
   if (app.screen === 'play') teardownPlayState();
   applySpawnToWorld(sp);
   player.inv = { ...START_INV };
@@ -3604,7 +3712,9 @@ function newWorld() {
   explorer.group.rotation.set(0, player.yaw, 0);
   updateAtBiome();
   enterPlay();
-  toast(`${app.biome.icon} ${app.biome.name}의 새 야영지에서 모험이 시작된다! 주변 채소를 줍고 공룡에게 먹이를 줘 보자`, 3.4);
+  if (sp.nearBuddy) toast(`👥 같은 방 친구 곁에서 함께 시작! ${app.biome.icon} ${app.biome.name} — 가까이서 함께 탐험해 보자`, 3.4);
+  else if (sp.mpRoom) toast(`👥 방 ${sp.mpRoom}의 야영지에서 함께 시작! ${app.biome.icon} ${app.biome.name} — 친구가 들어오면 여기 나타나`, 3.4);
+  else toast(`${app.biome.icon} ${app.biome.name}의 새 야영지에서 모험이 시작된다! 주변 채소를 줍고 공룡에게 먹이를 줘 보자`, 3.4);
   saveWorld('new');
   return sp;
 }
@@ -3655,6 +3765,14 @@ async function boot() {
   dom.partyPanel = $('party-panel'); dom.partyBody = $('party-body'); dom.partyClose = $('party-close');
   dom.btnStart = $('btn-start'); dom.startSpecies = $('start-species');
   dom.btnWorld = $('btn-world'); dom.worldNote = $('world-note'); dom.playNote = $('play-note');
+  // 20261226c: 👥 멀티플레이 UI
+  dom.btnMultiStart = $('btn-multi'); dom.startMultiNote = $('start-multi-note');
+  dom.btnMultiHud = $('btn-multi-hud'); dom.netCount = $('net-count'); dom.emojiBar = $('emoji-bar');
+  dom.multiPanel = $('multi-panel'); dom.multiClose = $('multi-close'); dom.multiStatus = $('multi-status'); dom.multiDot = $('multi-dot');
+  dom.multiName = $('multi-name'); dom.multiRoomCard = $('multi-room-card'); dom.multiCode = $('multi-code'); dom.multiCopy = $('multi-copy');
+  dom.multiLink = $('multi-link'); dom.multiPeers = $('multi-peers'); dom.multiPlay = $('multi-play'); dom.multiLeave = $('multi-leave');
+  dom.multiSoloBox = $('multi-solo-box'); dom.multiCreate = $('multi-create'); dom.multiRoomInput = $('multi-room-input'); dom.multiJoin = $('multi-join');
+  dom.multiHint = $('multi-hint');
   dom.btnSprint = $('btn-sprint');
 
   // 시작 화면 종 목록(마퀴)
@@ -3701,6 +3819,8 @@ async function boot() {
 
   bindUI();
   bindEvents();
+  initNet();
+  bindMultiUI();
   onResize();
   window.addEventListener('resize', onResize);
   window.addEventListener('orientationchange', () => setTimeout(onResize, 200));
@@ -3715,6 +3835,8 @@ async function boot() {
   renderer.render(scene, camera);
   setLoad(100, '준비 완료!');
   refreshWorldEntry();
+  renderMultiUI();
+  autoJoinFromUrl(); // ?room=XXXX 초대 링크로 들어왔으면 시작 시 그 방에 바로 연결
   app.ready = true; window.__dinoReady = true;
   setTimeout(() => { dom.loading.classList.add('fade'); setTimeout(() => dom.loading.classList.add('hidden'), 500); }, 220);
   requestAnimationFrame(loop);
@@ -3877,7 +3999,7 @@ function bindEvents() {
   document.addEventListener('gestureend', prevent, { passive: false });
   document.addEventListener('dblclick', prevent, { passive: false });
   document.addEventListener('contextmenu', prevent, { passive: false });
-  document.addEventListener('touchmove', (e) => { if (e.touches && e.touches.length > 1) e.preventDefault(); else if (!e.target.closest || !e.target.closest('#party-body, #start')) e.preventDefault(); }, { passive: false });
+  document.addEventListener('touchmove', (e) => { if (e.touches && e.touches.length > 1) e.preventDefault(); else if (!e.target.closest || !e.target.closest('#party-body, #start, #multi-panel')) e.preventDefault(); }, { passive: false });
   window.addEventListener('wheel', (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
   // Safari 제스처 — 멀티터치(핀치) 차단
   document.addEventListener('touchstart', (e) => { if (e.touches && e.touches.length > 1) e.preventDefault(); }, { passive: false });
@@ -3888,6 +4010,10 @@ function bindEvents() {
 
   // 키보드 (PC 테스트)
   window.addEventListener('keydown', (e) => {
+    // 20261226c: 멀티 모달 입력창(닉네임·방 코드)에 타자 중일 때는 게임 키로 새지 않게
+    const tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') { if (e.code === 'Escape') e.target.blur(); return; }
+    if (multiOpen) { if (e.code === 'Escape') closeMulti(); return; }
     if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') { input.sprintKey = true; refreshSprintBtn(); }
     if (app.screen === 'play' && ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
     if (e.repeat) { input.keys[e.code] = true; return; }
@@ -3910,6 +4036,544 @@ function bindEvents() {
   });
 }
 
+/* ── 👥 실시간 멀티플레이 (20261226c) ────────────────────────────────
+   - 방 세션(net.js): 공개 MQTT(WSS) 브로커로 방 코드 하나에 모인다. 브로커가 죽어도 게임은 솔로로 계속.
+   - 원격 플레이어: buildExplorer() 네모 블록 아바타 + 포인트 컬러 변조 + 닉네임 캔버스 스프라이트
+     + 손에 든 아이템/방어구·배낭/탑승 공룡 반영 + 130ms 지연 스냅샷 보간. */
+const MULTI_NAME_KEY = 'dinoTamer.multi.name';
+const EMOJI_PINGS = ['👋', '🦖', '🥚', '⚔️', '🍖'];
+const NICK_HEAD = ['날쌘', '용감한', '행복한', '멋진', '씩씩한', '호기심많은'];
+const NICK_TAIL = ['랩터', '트리케', '렉스', '프테라', '스테고', '랩터'];
+
+function randomNickname() {
+  return NICK_HEAD[randInt(0, NICK_HEAD.length - 1)] + NICK_TAIL[randInt(0, NICK_TAIL.length - 1)] + randInt(10, 99);
+}
+function loadMultiName() {
+  let saved = '';
+  try { saved = localStorage.getItem(MULTI_NAME_KEY) || ''; } catch { /* ignore */ }
+  return sanitizeName(saved, '') || randomNickname();
+}
+function saveMultiName(n) { try { localStorage.setItem(MULTI_NAME_KEY, n); } catch { /* ignore */ } }
+
+/* 지금 내 상태(상대 화면에 그릴 내용) — 탑승 중에는 공룡 위치·방향·종을 보낸다 */
+function localNetState() {
+  if (!net) return null;
+  let x = player.pos.x, y = player.pos.y, z = player.pos.z, yaw = player.yaw;
+  let ridingSpecies = null;
+  let anim = 'idle';
+  if (player.riding) {
+    const e = player.riding;
+    x = e.pos.x; y = e.pos.y; z = e.pos.z; yaw = e.yaw;
+    ridingSpecies = e.sp ? e.sp.id : null;
+    anim = 'ride';
+  } else if (player.boat) {
+    anim = 'ride';
+  } else if (player.swim) anim = 'swim';
+  else if (player.sprinting) anim = 'run';
+  else if (player.gait > 0.12) anim = 'walk';
+  return {
+    name: net.name,
+    x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, z: Math.round(z * 100) / 100,
+    yaw: Math.round(yaw * 1000) / 1000,
+    anim, heldItem: player.heldItem || null,
+    equip: {
+      helm: player.equip.helm || null, chest: player.equip.chest || null,
+      boots: player.equip.boots || null, pack: player.equip.pack || null,
+    },
+    ridingSpecies, hp: Math.max(0, Math.round(player.hp)),
+  };
+}
+
+function initNet() {
+  net = new Net({
+    onStatus: () => { renderMultiUI(); },
+    onPeers: (list) => onNetPeers(list),
+    onJoin: (p) => onNetJoin(p),
+    onLeave: (id, why, p) => onNetLeave(id, why, p),
+    onState: (id, m) => onRemoteState(id, m),
+    onEvent: (from, m, p) => onNetEvent(from, m, p),
+  });
+  net.name = loadMultiName();
+  net.wantState = () => (app.screen === 'play' ? localNetState() : null);
+  return net;
+}
+
+/* ── 멀티 UI ─────────────────────────────────────────── */
+function multiStatusClass() {
+  if (!net || !net.room) return 'solo';
+  if (net.status === 'online') return 'online';
+  if (net.status === 'offline') return 'offline';
+  return 'connecting';
+}
+function renderMultiUI() {
+  const inRoom = !!(net && net.room);
+  const st = multiStatusClass();
+  if (dom.multiStatus) dom.multiStatus.textContent = net ? net.statusText : '솔로 플레이 중';
+  if (dom.multiDot) dom.multiDot.className = `net-dot ${st}`;
+  if (dom.multiRoomCard) dom.multiRoomCard.classList.toggle('hidden', !inRoom);
+  if (dom.multiSoloBox) dom.multiSoloBox.classList.toggle('hidden', inRoom);
+  if (inRoom) {
+    if (dom.multiCode) dom.multiCode.textContent = net.room;
+    if (dom.multiLink) dom.multiLink.value = inviteLink(net.room);
+    if (dom.multiPlay) dom.multiPlay.classList.toggle('hidden', app.screen === 'play');
+    if (dom.multiPeers) {
+      const list = net.peersList();
+      const key = list.map((p) => `${p.id}:${p.name}:${p.me ? 1 : 0}`).join('|');
+      if (dom.multiPeers.dataset.key !== key) {
+        dom.multiPeers.dataset.key = key;
+        dom.multiPeers.innerHTML = '';
+        for (const p of list) {
+          const el = document.createElement('span');
+          el.className = 'multi-peer' + (p.me ? ' me' : '');
+          const dot = document.createElement('i');
+          dot.style.background = p.color || colorForId(p.id);
+          el.appendChild(dot);
+          el.appendChild(document.createTextNode(p.name || '탐험가'));
+          if (p.me) { const em = document.createElement('em'); em.textContent = '나'; el.appendChild(em); }
+          dom.multiPeers.appendChild(el);
+        }
+      }
+    }
+  }
+  // HUD 상단 👥 버튼 + 접속 인원 배지
+  if (dom.netCount) {
+    dom.netCount.classList.toggle('hidden', !inRoom);
+    dom.netCount.textContent = inRoom ? String(net.peerCount) : '1';
+  }
+  if (dom.btnMultiHud) {
+    dom.btnMultiHud.classList.toggle('live', inRoom && net.status === 'online');
+    dom.btnMultiHud.classList.toggle('wait', inRoom && net.status !== 'online');
+    dom.btnMultiHud.setAttribute('aria-label', inRoom ? `멀티플레이 방 ${net.room} · ${net.peerCount}명 접속` : '멀티플레이');
+  }
+  // 시작 화면 👥 멀티 버튼 상태
+  if (dom.btnMultiStart) dom.btnMultiStart.classList.toggle('live', inRoom);
+  if (dom.startMultiNote) {
+    dom.startMultiNote.textContent = inRoom
+      ? (net.status === 'online' ? `방 ${net.room} · ${net.peerCount}명 접속 — ▶ 플레이를 누르면 함께!` : `방 ${net.room} · 연결 중… — ▶ 플레이를 누르면 함께!`)
+      : '방 코드로 친구·가족과 실시간 탐험';
+  }
+  // 퀵 이모지 바: 방에 있고 플레이 중일 때만
+  if (dom.emojiBar) dom.emojiBar.classList.toggle('hidden', !(inRoom && app.screen === 'play'));
+  if (dom.multiName && document.activeElement !== dom.multiName && (!inRoom || dom.multiName.value !== net.name)) dom.multiName.value = net ? net.name : '';
+}
+
+function openMulti() {
+  if (!dom.multiPanel) return;
+  multiOpen = true;
+  if (app.craftOpen) closeCraft();
+  if (app.partyPanelOpen) closeParty();
+  if (dom.multiName) dom.multiName.value = net ? net.name : '';
+  dom.multiPanel.classList.remove('hidden');
+  renderMultiUI();
+  sfx?.click?.();
+}
+function closeMulti() {
+  multiOpen = false;
+  if (dom.multiPanel) dom.multiPanel.classList.add('hidden');
+  try { if (document.activeElement && document.activeElement.blur && dom.multiPanel && dom.multiPanel.contains(document.activeElement)) document.activeElement.blur(); } catch { /* ignore */ }
+}
+function multiApplyName() {
+  if (!net) return '';
+  const n = sanitizeName(dom.multiName ? dom.multiName.value : '', '') || randomNickname();
+  net.setName(n);
+  saveMultiName(n);
+  if (dom.multiName) dom.multiName.value = n;
+  renderMultiUI();
+  return n;
+}
+function multiCreateRoom() {
+  if (!net) return null;
+  const name = multiApplyName();
+  const code = net.createRoom({ name });
+  renderMultiUI();
+  return code;
+}
+function multiJoinRoom(codeRaw) {
+  if (!net) return null;
+  multiApplyName();
+  const code = sanitizeRoom(codeRaw);
+  if (dom.multiRoomInput) dom.multiRoomInput.value = code;
+  if (!isValidRoom(code)) {
+    toast('👥 방 코드 4자리(영문/숫자)를 입력해 줘!', 2.0);
+    sfx?.deny?.();
+    return null;
+  }
+  const r = net.joinRoom({ room: code, name: net.name });
+  renderMultiUI();
+  return r;
+}
+function multiLeaveRoom(silent = false) {
+  if (net && net.room) {
+    net.leave();
+    if (!silent) toast('👥 멀티 방에서 나왔어 — 이제 솔로로 놀아!', 2.0);
+  }
+  renderMultiUI();
+}
+async function multiCopyLink() {
+  const link = dom.multiLink ? dom.multiLink.value : (net && net.room ? inviteLink(net.room) : '');
+  if (!link) return false;
+  let ok = false;
+  try { await navigator.clipboard.writeText(link); ok = true; } catch { ok = false; }
+  if (!ok && dom.multiLink) {
+    try { dom.multiLink.focus(); dom.multiLink.select(); dom.multiLink.setSelectionRange(0, link.length); ok = document.execCommand('copy'); } catch { ok = false; }
+  }
+  if (dom.multiCopy) {
+    dom.multiCopy.textContent = ok ? '✅ 복사됨!' : '🔗 길게 눌러 복사';
+    setTimeout(() => { if (dom.multiCopy) dom.multiCopy.textContent = '🔗 링크 복사'; }, 1800);
+  }
+  if (ok) toast('🔗 초대 링크를 복사했어! 친구·가족에게 보내 봐', 2.2);
+  return ok;
+}
+function autoJoinFromUrl() {
+  const code = roomFromUrl();
+  if (!code || !net) return null;
+  if (dom.multiRoomInput) dom.multiRoomInput.value = code;
+  if (dom.multiName) dom.multiName.value = net.name;
+  const r = net.joinRoom({ room: code, name: net.name });
+  renderMultiUI();
+  return r;
+}
+function bindMultiUI() {
+  const click = (el, fn) => { if (el) el.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); sfx?.unlock?.(); fn(ev); }); };
+  click(dom.btnMultiStart, () => openMulti());
+  click(dom.btnMultiHud, () => { if (multiOpen) closeMulti(); else openMulti(); });
+  click(dom.multiClose, () => closeMulti());
+  if (dom.multiPanel) dom.multiPanel.addEventListener('pointerdown', (ev) => { if (ev.target === dom.multiPanel) closeMulti(); });
+  click(dom.multiCreate, () => multiCreateRoom());
+  click(dom.multiJoin, () => multiJoinRoom(dom.multiRoomInput ? dom.multiRoomInput.value : ''));
+  click(dom.multiLeave, () => multiLeaveRoom());
+  click(dom.multiCopy, () => { multiCopyLink(); });
+  click(dom.multiPlay, () => { closeMulti(); if (app.screen !== 'play') start(); });
+  if (dom.multiRoomInput) {
+    dom.multiRoomInput.addEventListener('input', () => {
+      const v = sanitizeRoom(dom.multiRoomInput.value);
+      if (dom.multiRoomInput.value !== v) dom.multiRoomInput.value = v;
+    });
+    dom.multiRoomInput.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); multiJoinRoom(dom.multiRoomInput.value); } });
+  }
+  if (dom.multiName) {
+    dom.multiName.addEventListener('change', () => multiApplyName());
+    dom.multiName.addEventListener('blur', () => { if (net && dom.multiName.value !== net.name) multiApplyName(); });
+    dom.multiName.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); dom.multiName.blur(); } });
+  }
+  if (dom.emojiBar) {
+    dom.emojiBar.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    dom.emojiBar.addEventListener('click', (ev) => {
+      const b = ev.target && ev.target.closest ? ev.target.closest('button[data-emoji]') : null;
+      if (!b) return;
+      ev.preventDefault(); ev.stopPropagation();
+      sendEmojiPing(b.dataset.emoji);
+    });
+  }
+}
+
+/* ── 네트워크 이벤트 훅 ─────────────────────────────── */
+function onNetPeers(list) {
+  // 방 목록에 없는 원격 아바타는 정리 (나가기·방 교체 포함)
+  for (const id of [...remotes.keys()]) {
+    if (!list.some((p) => !p.me && p.id === id)) removeRemote(id);
+  }
+  renderMultiUI();
+}
+function onNetJoin(p) {
+  if (app.screen === 'play' && !app.manual) toast(`👥 ${p.name || '친구'} 님이 방에 들어왔어!`, 2.2);
+  renderMultiUI();
+}
+function onNetLeave(id, why, p) {
+  const av = remotes.get(id);
+  const nm = (p && p.name) || (av && av.name) || '친구';
+  removeRemote(id);
+  if (app.screen === 'play' && !app.manual) toast(`👋 ${nm} 님이 ${why === 'timeout' ? '잠시 사라졌어' : '떠났어'}`, 2.0);
+  renderMultiUI();
+}
+function onRemoteState(id, m) {
+  if (!scene) return;
+  const av = ensureRemote(id, m);
+  if (av) av.applyState(m, performance.now() / 1000);
+}
+function onNetEvent(from, m, peer) {
+  if (!m || typeof m !== 'object') return;
+  const av = remotes.get(from);
+  const nm = (m.name) || (peer && peer.name) || (av && av.name) || '친구';
+  const fxOk = isFinite(m.x) && isFinite(m.z);
+  if (m.t === 'emoji') {
+    const e = String(m.e || '👋').slice(0, 4);
+    const pos = av && av.seen ? av.currentPos() : null;
+    if (pos) spawnFloat(pos.x, pos.y + 3.0, pos.z, e, 'love');
+    if (!pos || Math.hypot(pos.x - player.pos.x, pos.z - player.pos.z) > 55) toast(`${e} ${nm}`, 1.5);
+    sfx?.heart?.();
+  } else if (m.t === 'egg_placed' && fxOk) {
+    const y = heightAt(m.x, m.z);
+    const meta = PLACED_EGG_META[m.egg];
+    spawnRing(m.x, y + 0.4, m.z, (meta && meta.glow) || 0xffe27a, 4.2, 0.7);
+    spawnFloat(m.x, y + 2.0, m.z, '🥚', 'info');
+    if (app.screen === 'play') toast(`🥚 ${nm} 님이 ${ITEMS[m.egg] ? ITEMS[m.egg].name : '공룡알'}을 설치했어!`, 2.2);
+  } else if (m.t === 'egg_hatched' && fxOk) {
+    const y = heightAt(m.x, m.z);
+    spawnRing(m.x, y + 0.4, m.z, 0xfff2c0, 5.5, 0.6);
+    spawnFloat(m.x, y + 2.2, m.z, '💥', 'tame');
+    if (app.screen === 'play') toast(`🎉 ${nm} 님의 알이 부화했어!`, 2.2);
+  }
+}
+function sendEmojiPing(emoji) {
+  const e = String(emoji || '').slice(0, 4);
+  if (!e) return false;
+  if (player.riding) {
+    const r = player.riding;
+    spawnFloat(r.pos.x, r.pos.y + 2.4 + (r.rig ? r.rig.height * 0.35 : 0), r.pos.z, e, 'love');
+  } else {
+    spawnFloat(player.pos.x, player.pos.y + 2.8, player.pos.z, e, 'love');
+  }
+  if (net && net.room) net.sendEmoji(e);
+  sfx?.click?.();
+  return true;
+}
+
+/* ── 원격 플레이어 3D 아바타 ───────────────────────────── */
+function tintFromHex(hex) {
+  const c = new THREE.Color(hex);
+  const hsl = { h: 0, s: 0, l: 0 };
+  c.getHSL(hsl);
+  const mk = (h, s, l) => new THREE.Color().setHSL((h + 1) % 1, clamp(s, 0, 1), clamp(l, 0, 1)).getHex();
+  return {
+    hat: mk(hsl.h, Math.max(0.55, hsl.s), clamp(hsl.l, 0.45, 0.62)),
+    shirt: mk(hsl.h, Math.max(0.5, hsl.s), 0.36),
+    shorts: mk(hsl.h + 0.08, 0.28, 0.3),
+    boot: mk(hsl.h, 0.3, 0.2),
+    pack: mk(hsl.h, Math.max(0.45, hsl.s), 0.27),
+  };
+}
+function makeNamePlate(name, colorCss) {
+  const c = document.createElement('canvas');
+  c.width = 384; c.height = 96;
+  const g = c.getContext('2d');
+  const label = sanitizeName(name, '탐험가');
+  g.font = '900 40px "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif';
+  const tw = g.measureText(label).width;
+  const w = Math.min(368, tw + 74), x0 = (384 - w) / 2, y0 = 16, h = 62, r = 26;
+  g.fillStyle = 'rgba(10, 16, 12, 0.78)';
+  g.beginPath();
+  g.moveTo(x0 + r, y0); g.lineTo(x0 + w - r, y0); g.quadraticCurveTo(x0 + w, y0, x0 + w, y0 + r);
+  g.lineTo(x0 + w, y0 + h - r); g.quadraticCurveTo(x0 + w, y0 + h, x0 + w - r, y0 + h);
+  g.lineTo(x0 + r, y0 + h); g.quadraticCurveTo(x0, y0 + h, x0, y0 + h - r);
+  g.lineTo(x0, y0 + r); g.quadraticCurveTo(x0, y0, x0 + r, y0);
+  g.closePath(); g.fill();
+  g.lineWidth = 4; g.strokeStyle = colorCss || '#ffe08a'; g.stroke();
+  g.fillStyle = colorCss || '#ffe08a';
+  g.beginPath(); g.arc(x0 + 30, y0 + h / 2, 11, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#fff8e8';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(label, 192 + 14, y0 + h / 2 + 2);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
+  const spr = new THREE.Sprite(mat);
+  spr.scale.set(3.2, 0.8, 1);
+  spr.position.set(0, 2.32, 0);
+  spr.userData.label = label;
+  return spr;
+}
+function disposeRigInstance(obj) {
+  obj.traverse((o) => {
+    if (!o.isMesh) return;
+    try { o.geometry && o.geometry.dispose(); } catch { /* ignore */ }
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const mm of mats) { try { mm && mm.dispose && mm.dispose(); } catch { /* ignore */ } }
+  });
+}
+
+class RemoteAvatar {
+  constructor(id, info = {}) {
+    this.id = id;
+    this.name = sanitizeName(info.name, '탐험가');
+    this.color = /^#[0-9a-fA-F]{6}$/.test(info.color || '') ? info.color : colorForId(id);
+    this.rig = buildExplorer(tintFromHex(this.color));
+    this.group = new THREE.Group();
+    this.group.name = 'remote-' + id;
+    this.group.add(this.rig.group);
+    this.plate = makeNamePlate(this.name, this.color);
+    this.group.add(this.plate);
+    this.group.visible = false;
+    scene.add(this.group);
+    this.pos = new THREE.Vector3();
+    this.yaw = 0;
+    this.snaps = [];
+    this.anim = 'idle';
+    this.heldItem = null;
+    this.equipKey = '';
+    this.ridingSpecies = null;
+    this.mount = null;
+    this.hp = 100;
+    this.speed = 0;
+    this.seen = false;
+    this._swimK = 0;
+  }
+  setName(n) {
+    const nn = sanitizeName(n, this.name);
+    if (nn === this.name) return;
+    this.name = nn;
+    const old = this.plate;
+    const np = makeNamePlate(this.name, this.color);
+    this.group.add(np);
+    this.group.remove(old);
+    try { old.material.map.dispose(); old.material.dispose(); } catch { /* ignore */ }
+    this.plate = np;
+  }
+  applyState(m, t) {
+    const x = Number(m.x), y = Number(m.y), z = Number(m.z);
+    if (!isFinite(x) || !isFinite(z)) return;
+    this.seen = true;
+    this.lastSeenAt = t;
+    if (m.name) this.setName(m.name);
+    const yaw = Number(m.yaw) || 0;
+    const ny = isFinite(y) ? y : 0;
+    this.snaps.push({ t, x, y: ny, z, yaw });
+    if (this.snaps.length > 10) this.snaps.shift();
+    // 순간이동(25m 이상 점프)은 옛 스냅샷을 버리고 바로 새 위치로
+    if (this.snaps.length >= 2) {
+      const a = this.snaps[this.snaps.length - 2], b = this.snaps[this.snaps.length - 1];
+      if (Math.hypot(b.x - a.x, b.z - a.z) > 25) this.snaps.splice(0, this.snaps.length - 1);
+    }
+    this.anim = m.anim || 'idle';
+    this.hp = isFinite(m.hp) ? Number(m.hp) : this.hp;
+    // 외형 1) 손에 든 아이템
+    const held = m.heldItem || null;
+    if (held !== this.heldItem) { this.heldItem = held; this.rig.setHeldItem(held); }
+    // 외형 2) 방어구 · 배낭
+    const eq = m.equip || {};
+    const eqKey = `${eq.helm || ''}|${eq.chest || ''}|${eq.boots || ''}|${eq.pack || ''}`;
+    if (eqKey !== this.equipKey) {
+      this.equipKey = eqKey;
+      try {
+        this.rig.setEquipment({ helm: eq.helm || null, chest: eq.chest || null, boots: eq.boots || null });
+        this.rig.setBackpack(eq.pack || null);
+      } catch { /* ignore */ }
+    }
+    // 외형 3) 탑승 공룡 (종이 바뀌면 모델 교체)
+    const mountId = m.ridingSpecies && SPECIES[m.ridingSpecies] ? m.ridingSpecies : null;
+    this.ridingSpecies = mountId;
+    if (mountId !== (this.mount ? this.mount.id : null)) this.setMount(mountId);
+  }
+  setMount(speciesId) {
+    if (this.mount) {
+      // 공룡 모델의 재질·지오메트리는 dinomodels 공용 캐시라 dispose 하지 않고 씬에서만 뺀다
+      try { scene.remove(this.mount.rig.group); } catch { /* ignore */ }
+      this.mount = null;
+    }
+    if (speciesId && SPECIES[speciesId]) {
+      try {
+        const rig = buildDino(speciesId);
+        if (rig.saddle) rig.saddle.visible = true;
+        rig.group.visible = true;
+        scene.add(rig.group);
+        this.mount = { id: speciesId, rig, sp: SPECIES[speciesId] };
+      } catch (err) { console.warn('remote mount', speciesId, err); this.mount = null; }
+    }
+    this.rig.setRiding(!!this.mount);
+  }
+  currentPos() {
+    if (!this.seen) return null;
+    return { x: this.group.position.x, y: this.group.position.y, z: this.group.position.z };
+  }
+  update(dt, now) {
+    const snaps = this.snaps;
+    if (!snaps.length) return;
+    const DELAY = 0.13; // 130ms 지연 재생으로 부드럽게 보간
+    const target = now - DELAY;
+    let a = snaps[0], b = null;
+    for (let i = 0; i < snaps.length; i++) {
+      if (snaps[i].t <= target) a = snaps[i];
+      else { b = snaps[i]; break; }
+    }
+    let x, y, z, yaw;
+    if (b && b.t > a.t) {
+      const k = clamp((target - a.t) / (b.t - a.t), 0, 1);
+      x = a.x + (b.x - a.x) * k;
+      y = a.y + (b.y - a.y) * k;
+      z = a.z + (b.z - a.z) * k;
+      yaw = a.yaw + angleDiff(a.yaw, b.yaw) * k;
+    } else {
+      x = a.x; y = a.y; z = a.z; yaw = a.yaw;
+    }
+    if (dt > 0.0001) {
+      const sp = Math.hypot(x - this.pos.x, z - this.pos.z) / dt;
+      this.speed = damp(this.speed, sp, 8, dt);
+    }
+    this.pos.set(x, y, z);
+    this.yaw = yaw;
+    const vis = Math.hypot(x - player.pos.x, z - player.pos.z) < 170;
+    this.group.visible = vis;
+    if (this.mount) this.mount.rig.group.visible = vis;
+    if (!vis) return;
+
+    const anim = this.anim;
+    if (this.mount) {
+      // 탑승: 탑승 공룡 모델 위 좌석에 앉는다
+      const mr = this.mount.rig;
+      const gy = Math.max(heightAt(x, z), WORLD.waterY - 0.25);
+      const isFly = y - heightAt(x, z) > 2.2;
+      const my = this.mount.sp.water ? Math.max(y, WORLD.waterY - 0.4) : (isFly ? y : gy);
+      mr.group.position.set(x, my, z);
+      mr.group.rotation.y = yaw;
+      const mgait = clamp(this.speed / 7, 0, 1);
+      try { mr.update(app.time, dt, mgait, { flying: isFly, exhausted: false }); } catch { /* ignore */ }
+      const seat = mr.seat || { x: 0, y: 1.4, z: 0 };
+      const cs = Math.cos(yaw), sn = Math.sin(yaw);
+      this.group.position.set(x + seat.x * cs + seat.z * sn, my + seat.y, z - seat.x * sn + seat.z * cs);
+      this.group.rotation.set(0, yaw, 0);
+      this.rig.setRiding(true);
+      this.rig.update(dt, 0, app.time);
+    } else {
+      this.group.position.set(x, y, z);
+      this.group.rotation.set(0, yaw, 0);
+      let gait = 0;
+      if (anim === 'run') gait = 1.5;
+      else if (anim === 'walk') gait = 0.8;
+      else if (anim === 'swim') gait = 0.7;
+      this.rig.update(dt, gait, app.time);
+      this._swimK = damp(this._swimK || 0, anim === 'swim' ? 1 : 0, 10, dt);
+      this.rig.body.rotation.x = this._swimK * 1.05;
+      this.rig.body.position.y = this._swimK * 0.55;
+    }
+  }
+  dispose() {
+    try { scene.remove(this.group); } catch { /* ignore */ }
+    if (this.mount) { try { scene.remove(this.mount.rig.group); } catch { /* ignore */ } this.mount = null; }
+    try { disposeRigInstance(this.rig.group); } catch { /* ignore */ }
+    try { this.plate.material.map.dispose(); this.plate.material.dispose(); } catch { /* ignore */ }
+  }
+}
+
+function ensureRemote(id, info) {
+  let av = remotes.get(id);
+  if (!av) {
+    try { av = new RemoteAvatar(id, info || {}); remotes.set(id, av); }
+    catch (err) { console.warn('remote avatar create', err); return null; }
+  } else if (info && info.name) av.setName(info.name);
+  return av;
+}
+function removeRemote(id) {
+  const av = remotes.get(id);
+  if (!av) return false;
+  remotes.delete(id);
+  try { av.dispose(); } catch (err) { console.warn('remote dispose', err); }
+  return true;
+}
+function clearRemotes() { for (const id of [...remotes.keys()]) removeRemote(id); }
+function updateRemotes(dt) {
+  if (!remotes.size) return;
+  const now = performance.now() / 1000;
+  for (const av of remotes.values()) av.update(dt, now);
+}
+function multiState() {
+  return {
+    room: net ? net.room : null, status: net ? net.status : 'solo', statusText: net ? net.statusText : '솔로 플레이 중',
+    peers: net ? net.peerCount : 1, remotes: remotes.size, broker: net ? net.currentUrl : '', urlRoom: roomFromUrl(),
+    name: net ? net.name : '', modalOpen: multiOpen, emojiBar: !!(dom.emojiBar && !dom.emojiBar.classList.contains('hidden')),
+    net: net ? net.debugInfo() : null,
+  };
+}
+
 /* ── 셀프테스트 & 디버그 API ─────────────────────────── */
 const debug = {
   start, newWorld, continueWorld, saveWorld, loadWorld, readSave, refreshWorldEntry, pickSpawnPoint, spawnSpotOk,
@@ -3921,6 +4585,7 @@ const debug = {
   feedEntity, openInteract, closeInteract, pickAt, boardBoat, leaveBoat, callBoat, get boat() { return boat; },
   nodes, hitNode, craftItem, openCraft, closeCraft, collectPickup, onTapTarget, attackTarget,
   startIncubation, collectIncubatedEgg, placeHeldEggAt, tryPlaceHeldEggAt, groundPointFromScreen, updatePlacedEggs, updateBabyHybrids, hatchPlacedEgg, clearPlacedEggs, spawnBabyHybrid, growHybridAdult, hasIncubator, renderIncubator, renderCraft, updateIncubatorTick, invCount, HYBRID_IDS, HYBRID_INCUBATE, PLACED_EGG_META, SERUM_EXTRACT, ITEMS, RECIPES,
+  SERUM_IDS, OTHER_SERUMS, serumIdOf, serumForSpecies, incubateCostFor, HYBRID_SPECIES,
   get placedEggs() { return placedEggs; }, get incubating() { return player.incubating; }, get hybridWilds() { return wilds.filter((w) => w.hatched); },
   resolveObstacles, isFreeSpot, settleOutOfObstacles, get colliders() { return world ? world.colliders : []; }, get campColliders() { return world ? world.campColliders : []; },
   get collStaticCount() { return collStaticCount; },
@@ -3952,6 +4617,11 @@ const debug = {
   get input() { return input; }, setSprint(v) { input.sprintBtn = !!v; input.sprintKey = false; refreshSprintBtn(); }, toggleSprint, refreshSprintBtn, canTameNow,
   render() { renderer.render(scene, camera); },
   get THREE() { return THREE; }, heightAt,
+  // 20261226c: 👥 멀티플레이 디버그 API
+  get net() { return net; }, get remotes() { return remotes; }, get multiOpen() { return multiOpen; },
+  multiState, openMulti, closeMulti, multiCreateRoom, multiJoinRoom, multiLeaveRoom, multiApplyName, multiCopyLink, autoJoinFromUrl, renderMultiUI,
+  ensureRemote, removeRemote, clearRemotes, updateRemotes, sendEmojiPing, localNetState, onRemoteState,
+  RemoteAvatar, Net, BROKERS, TOPIC_ROOT, makeRoomCode, sanitizeRoom, isValidRoom, inviteLink, roomFromUrl, PEER_COLORS,
 };
 window.__dino = {
   get ready() { return app.ready; },
@@ -3969,10 +4639,13 @@ window.__dino = {
       world: { radius: WORLD.radius, size: WORLD.radius * 2, ocean: { ...WORLD.ocean }, river: { width: WORLD.river.width, bank: WORLD.river.bank, points: RIVER.length } },
       cam: { yaw: +app.camYaw.toFixed(2), pitch: +app.camPitch.toFixed(2) },
       spawn: { x: +app.spawn.x.toFixed(2), z: +app.spawn.z.toFixed(2), zone: app.spawn.zone, biome: app.spawn.biome },
+      multi: multiState(),
     };
   },
   saveWorld, loadWorld, readSave, hasSave: () => !!readSave(), newWorld, continueWorld,
   get spawn() { return { ...app.spawn }; },
+  get multi() { return multiState(); },
+  get remotes() { return [...remotes.values()].map((a) => ({ id: a.id, name: a.name, color: a.color, x: +a.group.position.x.toFixed(2), y: +a.group.position.y.toFixed(2), z: +a.group.position.z.toFixed(2), anim: a.anim, ridingSpecies: a.ridingSpecies, mount: a.mount ? a.mount.id : null, held: a.heldItem, armor: a.rig.armor, pack: a.rig.packKind, visible: a.group.visible })); },
   debug,
   async selftest() {
     const checks = [];
@@ -4799,8 +5472,9 @@ window.__dino = {
           `planHas=${HYBRID_IDS.filter((id) => planIds.has(id)).join(',') || 'none'} wildsHas=${wildHybrids.join(',') || 'none'} wilds=${wilds.length} species=${SPECIES_LIST.length} hybridsDefined=${hybridsDefined}`);
       }
       {
-        // 13a) 💉 빈 주사기로 자연(야생) 공룡을 탭하면 빈 주사기 1개가 혈청 주사기 1개로 바뀐다
-        //      — 다른 공룡은 안내만(소모 없음), 길들인 티렉스·랩터는 불가(자연에서!), 인도미누스는 동료에게서도 가능
+        // 13a) 20261226c: 💉 빈 주사기로 일반 공룡을 탭하면 그 공룡 이름의 고유 혈청(serum_<종>)을 얻는다
+        //      — rex→serum_rex(티렉스 혈청) · raptor→serum_raptor(랩터 혈청) · carnotaurus→serum_carno(카르노타우루스 혈청) · trike→serum_trike(트리케라톱스 혈청) …
+        //      — 야생·길들인 동료 모두 가능 / 하이브리드 3종(indominus·indoraptor·scorpios)은 채취 불가 / serum_indo·serum_dino 없음
         debug.newWorld(); tick(1 / 60, true);
         const invKeep = { ...player.inv }, craftKeep = { ...app.craft }, heldKeep = player.heldItem, hbKeep = [...player.hotbar];
         const putNear = (e) => {
@@ -4812,28 +5486,24 @@ window.__dino = {
         };
         const rex = wilds.find((w) => w.sp.id === 'rex');
         const rap = wilds.find((w) => w.sp.id === 'raptor');
-        const other = wilds.find((w) => w.sp.id !== 'rex' && w.sp.id !== 'raptor' && w.sp.id !== 'atrociraptor' && w.sp.id !== 'pyroraptor' && w.sp.id !== 'indominus' && !w.water && !w.flying);
-        player.inv.syringe = 1; player.inv.serum_rex = 0; player.inv.serum_raptor = 0; player.inv.serum_indo = 0;
+        const carno = wilds.find((w) => w.sp.id === 'carnotaurus');
+        for (const k of SERUM_IDS) player.inv[k] = 0;
+        player.inv.syringe = 1; player.inv.serum_rex = 0; player.inv.serum_raptor = 0; player.inv.serum_carno = 0; player.inv.serum_trike = 0;
         player.heldItem = null; player.hotbar = ['stone', 'syringe']; renderHotbar();
         const syrSlot = dom.hotbar.querySelector('.hb-slot[data-item="syringe"]');
         if (syrSlot) syrSlot.click();
         const heldSyringe = player.heldItem === 'syringe' && explorer.heldKind === 'syringe' && explorer.visibleHeldItems().join() === 'syringe';
-        let wrongOk = false, rexOk = false, rapOk = false, coolOk = false, emptyOk = false, tamedBlockOk = false, tamedIndoOk = false, info = 'missing-dino';
-        if (rex && rap && other) {
-          cooldowns.serum = 0; putNear(other);
-          onTapTarget({ kind: 'dino', e: other });
-          const wt = dom.toast.textContent;
-          wrongOk = /이 공룡은 아직 추출할 수 없는 혈청이야! 티렉스나 랩터를 탭해 봐/.test(wt) && player.inv.syringe === 1 && (player.inv.serum_rex || 0) === 0 && (player.inv.serum_raptor || 0) === 0;
-          closeInteract();
+        let rexOk = false, rapOk = false, carnoOk = false, trikeOk = false, coolOk = false, emptyOk = false, tamedRexOk = false, tamedRapOk = false, hybridBlockOk = false, registryOk = false, heldSerumOk = false, info = 'missing-dino';
+        if (rex && rap && carno) {
+          // 야생 티렉스 → 티렉스 혈청
           cooldowns.serum = 0; putNear(rex);
           onTapTarget({ kind: 'dino', e: rex });
-          const rt = dom.toast.textContent;
-          rexOk = player.inv.syringe === 0 && player.inv.serum_rex === 1 && /💉 티렉스 혈청 주사기를 채취했어!/.test(rt) && player.heldItem === null;
+          rexOk = player.inv.syringe === 0 && player.inv.serum_rex === 1 && /💉 티렉스 혈청 주사기를 채취했어!/.test(dom.toast.textContent) && player.heldItem === null;
           // 빈 주사기가 0개인 채로 다시 탭하면 안내만
           player.heldItem = 'syringe'; cooldowns.serum = 0; putNear(rap);
           onTapTarget({ kind: 'dino', e: rap });
           emptyOk = (player.inv.serum_raptor || 0) === 0 && /빈 주사기가 없어요/.test(dom.toast.textContent);
-          // 빈 주사기 1개를 다시 쥐여 주고 랩터에게 → 랩터 혈청 주사기
+          // 빈 주사기 1개를 다시 쥐여 주고 야생 랩터에게 → 랩터 혈청 주사기
           player.inv.syringe = 1; updateInvHUD();
           cooldowns.serum = 0; putNear(rap);
           onTapTarget({ kind: 'dino', e: rap });
@@ -4842,21 +5512,58 @@ window.__dino = {
           player.inv.syringe = 1; player.heldItem = 'syringe'; cooldowns.serum = 0.8; putNear(rap);
           onTapTarget({ kind: 'dino', e: rap });
           coolOk = player.inv.syringe === 1 && player.inv.serum_raptor === 1 && /정비 중/.test(dom.toast.textContent);
-          // 길들인 티렉스(동료)에게는 쓸 수 없다 — 혈청은 자연(야생)에서!
+          // 야생 카르노타우루스 → 카르노타우루스 혈청 (serum_carno)
+          cooldowns.serum = 0; putNear(carno);
+          onTapTarget({ kind: 'dino', e: carno });
+          carnoOk = player.inv.syringe === 0 && player.inv.serum_carno === 1 && ITEMS.serum_carno.name === '카르노타우루스 혈청' && /카르노타우루스 혈청 주사기를 채취했어!/.test(dom.toast.textContent);
+          // 20261226c: 길들인 동료 일반 공룡(트리케라톱스)에게서도 채취 성공 → 트리케라톱스 혈청 (serum_trike)
+          const compTrike = debug.addCompanion('trike'); compTrike.mode = 'stay';
+          player.inv.syringe = 1; cooldowns.serum = 0; player.heldItem = 'syringe'; syncHeldItem(); putNear(compTrike);
+          onTapTarget({ kind: 'dino', e: compTrike });
+          trikeOk = player.inv.syringe === 0 && player.inv.serum_trike === 1 && ITEMS.serum_trike.name === '트리케라톱스 혈청' && /트리케라톱스 혈청 주사기를 채취했어!/.test(dom.toast.textContent);
+          debug.removeCompanion(compTrike);
+          // 손에 든 고유 혈청 3D 소품 — 동적으로 만든 serum_trike 메쉬가 보인다
+          const trikeSlot = dom.hotbar.querySelector('.hb-slot[data-item="serum_trike"]');
+          if (trikeSlot) trikeSlot.click();
+          heldSerumOk = !!trikeSlot && player.heldItem === 'serum_trike' && explorer.heldKind === 'serum_trike' && !!explorer.heldMeshes.serum_trike
+            && explorer.visibleHeldItems().join() === 'serum_trike';
+          if (trikeSlot) trikeSlot.click();
+          // 길들인 동료 티렉스·랩터에게서도 채취 성공
           const compRex = debug.addCompanion('rex'); compRex.mode = 'stay';
-          cooldowns.serum = 0; player.heldItem = 'syringe'; syncHeldItem(); putNear(compRex);
+          player.inv.syringe = 1; cooldowns.serum = 0; player.heldItem = 'syringe'; syncHeldItem(); putNear(compRex);
           onTapTarget({ kind: 'dino', e: compRex });
-          tamedBlockOk = player.inv.syringe === 1 && (player.inv.serum_rex || 0) === 1 && /자연\(야생\)/.test(dom.toast.textContent) && /인도미누스/.test(dom.toast.textContent);
+          tamedRexOk = player.inv.syringe === 0 && player.inv.serum_rex === 2 && /티렉스 혈청 주사기를 채취했어!/.test(dom.toast.textContent);
           debug.removeCompanion(compRex);
-          // 인도미누스는 부화한 동료(성체)에게서도 채취 가능
-          const compIndo = debug.addCompanion('indominus'); compIndo.mode = 'stay';
-          cooldowns.serum = 0; player.heldItem = 'syringe'; syncHeldItem(); putNear(compIndo);
-          onTapTarget({ kind: 'dino', e: compIndo });
-          tamedIndoOk = player.inv.syringe === 0 && player.inv.serum_indo === 1 && /인도미누스 혈청 주사기를 채취했어!/.test(dom.toast.textContent);
-          debug.removeCompanion(compIndo);
-          info = `heldSyringe=${heldSyringe} wrong=${wrongOk} rex=${rexOk} raptor=${rapOk} cool=${coolOk} emptyBlock=${emptyOk} tamedBlock=${tamedBlockOk} tamedIndo=${tamedIndoOk} inv=${JSON.stringify({ syringe: player.inv.syringe, serum_rex: player.inv.serum_rex, serum_raptor: player.inv.serum_raptor, serum_indo: player.inv.serum_indo })} toast=${dom.toast.textContent}`;
+          const compRap = debug.addCompanion('raptor'); compRap.mode = 'stay';
+          player.inv.syringe = 1; cooldowns.serum = 0; player.heldItem = 'syringe'; syncHeldItem(); putNear(compRap);
+          onTapTarget({ kind: 'dino', e: compRap });
+          tamedRapOk = player.inv.syringe === 0 && player.inv.serum_raptor === 2 && /랩터 혈청 주사기를 채취했어!/.test(dom.toast.textContent);
+          debug.removeCompanion(compRap);
+          // 하이브리드 3종(인도미누스·인도랩터·스코르피오스)에게서는 채취 불가 — 빈 주사기도 소모되지 않는다
+          const blockMsg = '하이브리드 공룡 혈청은 채취할 수 없어! 티렉스·랩터·카르노 등 일반 공룡을 탭해 봐';
+          let blockAll = true;
+          for (const hid of HYBRID_SPECIES) {
+            const compH = debug.addCompanion(hid); compH.mode = 'stay';
+            player.inv.syringe = 1; cooldowns.serum = 0; player.heldItem = 'syringe'; syncHeldItem(); putNear(compH);
+            onTapTarget({ kind: 'dino', e: compH });
+            const okH = dom.toast.textContent.includes(blockMsg) && player.inv.syringe === 1;
+            if (!okH) blockAll = false;
+            closeInteract();
+            debug.removeCompanion(compH);
+          }
+          // 고유 혈청 등록부: 비-하이브리드 51종 전부 자기 이름의 혈청 · 하이브리드·serum_indo·serum_dino 없음
+          const nonHybrid = SPECIES_LIST.filter((s) => !HYBRID_IDS.includes(s.id));
+          registryOk = SERUM_IDS.length === nonHybrid.length
+            && nonHybrid.every((s) => { const sid = serumIdOf(s.id); return !!sid && !!ITEMS[sid] && ITEMS[sid].name === (sid === 'serum_rex' ? '티렉스 혈청' : sid === 'serum_raptor' ? '랩터 혈청' : `${s.name} 혈청`); })
+            && ITEMS.serum_rex.name === '티렉스 혈청' && ITEMS.serum_raptor.name === '랩터 혈청' && ITEMS.serum_carno.name === '카르노타우루스 혈청' && ITEMS.serum_trike.name === '트리케라톱스 혈청'
+            && !('serum_indo' in ITEMS) && !('serum_dino' in ITEMS) && !('serum_indominus' in ITEMS) && !('serum_indoraptor' in ITEMS) && !('serum_scorpios' in ITEMS)
+            && serumForSpecies('rex').id === 'serum_rex' && serumForSpecies('raptor').id === 'serum_raptor' && serumForSpecies('carnotaurus').id === 'serum_carno'
+            && serumForSpecies('trike').id === 'serum_trike' && serumForSpecies('brachio').id === 'serum_brachio'
+            && serumForSpecies('indominus') === null && serumForSpecies('indoraptor') === null && serumForSpecies('scorpios') === null;
+          hybridBlockOk = blockAll;
+          info = `heldSyringe=${heldSyringe} rex=${rexOk} raptor=${rapOk} carno=${carnoOk} trike(tamed)=${trikeOk} cool=${coolOk} emptyBlock=${emptyOk} tamedRex=${tamedRexOk} tamedRaptor=${tamedRapOk} hybridBlock=${blockAll} registry=${registryOk} serums=${SERUM_IDS.length}/${nonHybrid.length} heldSerum=${heldSerumOk} inv=${JSON.stringify({ syringe: player.inv.syringe, rex: player.inv.serum_rex, rap: player.inv.serum_raptor, carno: player.inv.serum_carno, trike: player.inv.serum_trike })} toast=${dom.toast.textContent}`;
         }
-        chk('serum-syringe-extract', heldSyringe && wrongOk && rexOk && rapOk && coolOk && emptyOk && tamedBlockOk && tamedIndoOk, info);
+        chk('serum-syringe-extract', heldSyringe && rexOk && rapOk && carnoOk && trikeOk && coolOk && emptyOk && tamedRexOk && tamedRapOk && hybridBlockOk && registryOk && heldSerumOk, info);
         cooldowns.serum = 0;
         player.inv = invKeep; app.craft = craftKeep; player.heldItem = heldKeep; player.hotbar = hbKeep; renderHotbar(); syncHeldItem();
       }
@@ -4919,10 +5626,12 @@ window.__dino = {
         openCraft('incubator');
         const incBtns = [...dom.incubatorList.querySelectorAll('button[data-incubate]')];
         const indBtn = incBtns.find((b) => b.dataset.incubate === 'indominus');
-        const uiOk = incBtns.length === 3 && !!indBtn && !indBtn.disabled && incBtns.filter((b) => b.dataset.incubate !== 'indominus').every((b) => b.disabled) && dom.craftTabs.querySelectorAll('.ctab').length === 3;
-        const recOk = JSON.stringify(HYBRID_INCUBATE.find((h) => h.id === 'indominus').costs[0]) === JSON.stringify({ egg_dino: 1, serum_rex: 1, serum_raptor: 1 })
-          && JSON.stringify(HYBRID_INCUBATE.find((h) => h.id === 'indoraptor').costs[0]) === JSON.stringify({ egg_dino: 1, serum_rex: 1, serum_indo: 1, serum_raptor: 1 })
-          && JSON.stringify(HYBRID_INCUBATE.find((h) => h.id === 'scorpios').costs[0]) === JSON.stringify({ egg_dino: 1, serum_rex: 2 })
+        const uiOk = incBtns.length === 3 && !!indBtn && incBtns.every((b) => !b.disabled) && dom.craftTabs.querySelectorAll('.ctab').length === 3; // 20261226c: 공룡알+티렉스 혈청+다른 일반 혈청 1개 → 세 알 모두 배양 가능
+        const incUiText = dom.incubatorList.textContent.replace(/\s+/g, ' ');
+        const noHybridSerumUi = !/인도미누스 혈청|serum_indo|serum_dino/.test(incUiText)
+          && /티렉스 혈청 1\/1/.test(incUiText) && /랩터 혈청 1\/1/.test(incUiText) && /다른 공룡 혈청/.test(incUiText)
+          && /랩터·카르노·트리케 등 일반 공룡 혈청 중 아무거나 1개/.test(incUiText) && /공룡알 1\/1/.test(incUiText);
+        const recOk = noHybridSerumUi && HYBRID_INCUBATE.length === 3 && !JSON.stringify(HYBRID_INCUBATE).includes('serum_indo')
           && !Object.keys(ITEMS).some((id) => /crystal_|결정/.test(id) || /결정/.test(ITEMS[id].name)); // 결정 아이템 없음
         if (indBtn) indBtn.click();
         const inc0 = player.incubating;
@@ -5020,11 +5729,11 @@ window.__dino = {
         // 11) save/loadWorld 복원 — incubating(배양 슬롯) · placedEggs(30분 타이머) · baby/adultAt
         let saveRestoreOk = false, saveInfo = '';
         {
-          // 배양 슬롯: 인도랩터 알 = 공룡알 + 티렉스 혈청 + 인도미누스 혈청 + 랩터 혈청
-          player.inv.egg_dino = 2; player.inv.serum_rex = 3; player.inv.serum_raptor = 1; player.inv.serum_indo = 1;
+          // 배양 슬롯: 인도랩터 알 = 공룡알 + 티렉스 혈청(필수) + 다른 일반 공룡 혈청 1 (20261226c: 카르노타우루스 혈청 serum_carno 로 배양)
+          player.inv.egg_dino = 2; player.inv.serum_rex = 3; player.inv.serum_raptor = 0; player.inv.serum_carno = 2;
           const start2 = startIncubation('indoraptor');
           const incubSaved = player.incubating ? { ...player.incubating } : null;
-          const cost2Ok = start2 && !!incubSaved && incubSaved.egg === 'egg_indoraptor' && player.inv.egg_dino === 1 && player.inv.serum_rex === 2 && player.inv.serum_raptor === 0 && player.inv.serum_indo === 0;
+          const cost2Ok = start2 && !!incubSaved && incubSaved.egg === 'egg_indoraptor' && player.inv.egg_dino === 1 && player.inv.serum_rex === 2 && player.inv.serum_carno === 1 && (player.inv.serum_raptor || 0) === 0;
           // 새 설치 알(스콜피오스 알) + 새 유아기(인도랩터) 하나 더 만들어 저장 대상으로
           player.inv.egg_scorpios = 1;
           const q2 = findLandNear(player.pos.x - 3.2, player.pos.z + 2.4, 14);
@@ -5071,6 +5780,49 @@ window.__dino = {
         if (player.riding) dismount(true);
         cooldowns.serum = 0; cooldowns.feed = 0;
         player.inv = invKeep; app.craft = craftKeep; player.heldItem = heldKeep; player.hotbar = hbKeep; renderHotbar(); refreshEquipVisual(); updateInvHUD();
+      }
+      {
+        // 13b-2) 20261226c: 인큐베이터 유연 레시피 — 공룡알 1 + 티렉스 혈청 1(필수) + 다른 일반 공룡 혈청 1개(자기 종 이름 serum_* 중 아무거나)
+        debug.newWorld(); tick(1 / 60, true);
+        const invKeep = { ...player.inv }, craftKeep = { ...app.craft }, heldKeep = player.heldItem, hbKeep = [...player.hotbar];
+        app.craft.incubator = 1;
+        const tryCombo = (eggId, extra) => {
+          player.incubating = null;
+          for (const s of OTHER_SERUMS) player.inv[s] = 0;
+          player.inv.egg_dino = 1; player.inv.serum_rex = 1; player.inv[extra] = 1;
+          const r = startIncubation(eggId);
+          const wantEgg = HYBRID_INCUBATE.find((h) => h.id === eggId).egg;
+          return r === true && !!player.incubating && player.incubating.egg === wantEgg
+            && player.inv.egg_dino === 0 && player.inv.serum_rex === 0 && player.inv[extra] === 0;
+        };
+        const combos = [
+          tryCombo('indominus', 'serum_raptor'), tryCombo('indoraptor', 'serum_carno'), tryCombo('scorpios', 'serum_trike'),
+          tryCombo('indominus', 'serum_carno'), tryCombo('indoraptor', 'serum_trike'), tryCombo('scorpios', 'serum_raptor'),
+        ];
+        // 티렉스 혈청 없으면 어떤 알도 배양 불가 (필수) · 티렉스 혈청만 있고 다른 일반 혈청이 없어도 불가
+        player.incubating = null;
+        for (const s of OTHER_SERUMS) player.inv[s] = 0;
+        player.inv.egg_dino = 1; player.inv.serum_rex = 0; player.inv.serum_carno = 1; player.inv.serum_trike = 1;
+        const noRexBlocked = startIncubation('indominus') === false && startIncubation('indoraptor') === false && startIncubation('scorpios') === false && !player.incubating;
+        player.inv.serum_rex = 1;
+        for (const s of OTHER_SERUMS) player.inv[s] = 0;
+        const rexOnlyBlocked = startIncubation('indominus') === false && startIncubation('indoraptor') === false && startIncubation('scorpios') === false && !player.incubating;
+        // 하이브리드 혈청·serum_indo·serum_dino 는 세상에 없다 — 배양에 절대 못 들어간다
+        const noHybridSerum = !('serum_indo' in ITEMS) && !('serum_dino' in ITEMS) && !('serum_indominus' in ITEMS) && !('serum_indoraptor' in ITEMS) && !('serum_scorpios' in ITEMS)
+          && SERUM_IDS.every((sid) => !HYBRID_SPECIES.some((h) => sid.includes(h))) && !OTHER_SERUMS.includes('serum_rex');
+        // UI: 티렉스 혈청(필수) 옆에 '다른 공룡 혈청' 1개를 함께 보여 준다
+        player.incubating = null;
+        for (const s of OTHER_SERUMS) player.inv[s] = 0;
+        player.inv.egg_dino = 1; player.inv.serum_rex = 1; player.inv.serum_trike = 1;
+        openCraft('incubator');
+        const ut = dom.incubatorList.textContent.replace(/\s+/g, ' ');
+        const btnStates = [...dom.incubatorList.querySelectorAll('button[data-incubate]')].map((b) => !b.disabled);
+        const uiFlexOk = /트리케라톱스 혈청 1\/1/.test(ut) && /티렉스 혈청 1\/1/.test(ut) && /공룡알 1\/1/.test(ut) && /다른 공룡 혈청/.test(ut)
+          && /랩터·카르노·트리케 등 일반 공룡 혈청 중 아무거나 1개/.test(ut) && btnStates.length === 3 && btnStates.every(Boolean);
+        closeCraft();
+        chk('hybrid-recipe-flexible-serum', combos.every(Boolean) && noRexBlocked && rexOnlyBlocked && noHybridSerum && uiFlexOk,
+          `combos=${combos.join(',')} noRexBlocked=${noRexBlocked} rexOnlyBlocked=${rexOnlyBlocked} noHybridSerum=${noHybridSerum} uiFlex=${uiFlexOk} extras=${OTHER_SERUMS.length}`);
+        player.incubating = null; player.inv = invKeep; app.craft = craftKeep; player.heldItem = heldKeep; player.hotbar = hbKeep; renderHotbar(); syncHeldItem();
       }
       {
         // 13c) 🛡️ 장착한 방어구·배낭이 저장 → 재로드 후에도 그대로 복원된다 (loadWorld가 d.equip을 읽던 버그 수정 검증)
@@ -5159,6 +5911,233 @@ window.__dino = {
           && !!treeHit && treeHit.kind === 'node' && treeHit.n === treeN
           && !!rockHit && rockHit.kind === 'node' && rockHit.n === rockN && treeChop && rockChop,
           `treeTagged=${treeN ? taggedAll(treeN) : false} rockTagged=${rockN ? taggedAll(rockN) : false} treeHit=${treeHit ? treeHit.kind + (treeHit.n === treeN ? '✓' : '✗') : 'none'} topY=${treePart ? treePart.y.toFixed(1) : '-'} rockHit=${rockHit ? rockHit.kind + (rockHit.n === rockN ? '✓' : '✗') : 'none'} chop=${treeChop}/${rockChop}`);
+      }
+
+      {
+        // 14a) 20261226c: 👥 멀티 — 멀티 버튼/모달 열기 · 방 코드 생성 · 상태 전환(솔로→연결 중→방 XXXX·N명 접속→솔로)
+        //      실제 네트워크 없이 가짜 WebSocket을 주입해 MQTT CONNECT/CONNACK/PUBLISH 패킷 경로를 그대로 검증
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const realWS = net.WebSocketImpl;
+        const prevName = net.name, prevTimeout = net.connectTimeoutMs, prevBrokers = net.brokers;
+        const prevNameSaved = (() => { try { return localStorage.getItem(MULTI_NAME_KEY); } catch { return null; } })();
+        class FakeWS {
+          constructor(url, proto) {
+            this.url = url; this.protocols = proto; this.binaryType = ''; this.readyState = 0; this.closed = false; this.sent = [];
+            FakeWS.created.push(this);
+            this._t = setTimeout(() => { if (this.closed) return; this.readyState = 1; this.onopen && this.onopen({}); }, 4);
+          }
+          send(data) {
+            const u8 = data instanceof Uint8Array ? data : new Uint8Array(data);
+            this.sent.push(u8);
+            if ((u8[0] >> 4) === 1) setTimeout(() => { if (this.closed || this.readyState !== 1) return; this.onmessage && this.onmessage({ data: new Uint8Array([0x20, 0x02, 0x00, 0x00]).buffer }); }, 4);
+          }
+          deliver(topic, text) {
+            const tb = new TextEncoder().encode(topic), pb = new TextEncoder().encode(text);
+            const body = [tb.length >> 8, tb.length & 0xff, ...tb, ...pb];
+            const len = []; let n = body.length;
+            do { let b = n % 128; n = Math.floor(n / 128); if (n > 0) b |= 0x80; len.push(b); } while (n > 0);
+            this.onmessage && this.onmessage({ data: new Uint8Array([0x30, ...len, ...body]).buffer });
+          }
+          close() { if (this.closed) return; this.closed = true; this.readyState = 3; clearTimeout(this._t); setTimeout(() => { this.onclose && this.onclose({}); }, 1); }
+        }
+        FakeWS.created = [];
+        let roomCode = '', link = '';
+        try {
+          if (app.screen !== 'play') debug.start();
+          debug.setManual(true);
+          if (net.room) net.leave();
+          closeMulti(); closeCraft(); closeParty();
+          net.WebSocketImpl = FakeWS; net.brokers = null; net.connectTimeoutMs = 6000;
+          debug.newWorld(); tick(1 / 60, true);
+          // 버튼 구성: 시작 화면 ▶ 플레이 / 🌍 내 월드 그대로 + 👥 멀티 추가 · HUD 상단 👥 버튼
+          const bs = document.getElementById('btn-start'), bw = document.getElementById('btn-world'), bm = document.getElementById('btn-multi');
+          const bh = document.getElementById('btn-multi-hud');
+          const startBtnOk = !!bs && !!bw && !!bm && /멀티/.test(bm.textContent) && /👥/.test(bm.textContent) && /플레이/.test(bs.textContent) && /내 월드/.test(bw.textContent);
+          const hudOk = !!bh && bh.closest('#top-right') !== null && !!document.getElementById('net-count') && /👥/.test(bh.textContent);
+          const brandOk = parseInt(getComputedStyle(dom.multiPanel).zIndex || '0', 10) > parseInt(getComputedStyle(dom.start).zIndex || '0', 10);
+          // 1) 시작 화면 👥 멀티 버튼으로 모달 열기 (닉네임 기본값 채워짐 · 솔로 상태 표시)
+          if (dom.btnMultiStart) dom.btnMultiStart.click();
+          const openByStart = multiOpen && !dom.multiPanel.classList.contains('hidden') && !!dom.multiName && dom.multiName.value.length > 0 && dom.multiStatus.textContent === '솔로 플레이 중' && dom.multiDot.classList.contains('solo');
+          closeMulti();
+          const closedOk = !multiOpen && dom.multiPanel.classList.contains('hidden');
+          // 2) HUD 👥 버튼으로 모달 열기
+          if (dom.btnMultiHud) dom.btnMultiHud.click();
+          const openByHud = multiOpen && !dom.multiPanel.classList.contains('hidden');
+          const modalOk = openByStart && closedOk && openByHud;
+          // 3) 닉네임 입력 → 방 만들기 → 4자리 영문/숫자 코드 · 연결 중 → 연결됨 · 초대 링크
+          dom.multiName.value = '테스터';
+          dom.multiCreate.click();
+          roomCode = net.room || '';
+          const codeShape = /^[A-Z0-9]{4}$/.test(roomCode) && roomCode === dom.multiCode.textContent;
+          const connectingUi = net.status === 'connecting' && dom.multiStatus.textContent === `방 ${roomCode} · 연결 중…` && !dom.multiRoomCard.classList.contains('hidden')
+            && dom.multiSoloBox.classList.contains('hidden') && !dom.netCount.classList.contains('hidden') && dom.netCount.textContent === '1' && !dom.emojiBar.classList.contains('hidden');
+          await sleep(80);
+          const onlineUi = net.status === 'online' && net.connected === true && dom.multiStatus.textContent === `방 ${roomCode} · 1명 접속`
+            && dom.multiDot.classList.contains('online') && dom.btnMultiHud.classList.contains('live');
+          link = dom.multiLink.value || '';
+          const linkOk = link.includes('v=20261226c') && link.includes(`room=${roomCode}`) && link === inviteLink(roomCode) && /^https?:\/\//.test(link);
+          const copyBtnOk = !!dom.multiCopy && /링크 복사/.test(dom.multiCopy.textContent);
+          const roomOk = codeShape && connectingUi && onlineUi && linkOk && copyBtnOk && net.name === '테스터';
+          // 4) 같은 방에 친구가 들어온 상황(실제 MQTT PUBLISH 패킷을 소켓에 전달) → 2명 접속 · 배지 2 · 참가자 칩
+          const ws1 = FakeWS.created[FakeWS.created.length - 1];
+          ws1.deliver(`${TOPIC_ROOT}${roomCode}/peerx1`, JSON.stringify({ t: 'hi', id: 'peerx1', name: '지우', color: '#5fc8ff', at: Date.now() }));
+          const chips = [...dom.multiPeers.querySelectorAll('.multi-peer')].map((e) => e.textContent);
+          const peerOk = net.peers.size === 1 && dom.multiStatus.textContent === `방 ${roomCode} · 2명 접속` && dom.netCount.textContent === '2'
+            && chips.some((c) => c.includes('지우')) && chips.some((c) => c.includes('나'));
+          // 5) 나가기 → 솔로 복귀 UI
+          dom.multiLeave.click();
+          const leaveOk = net.room === null && net.status === 'solo' && dom.multiStatus.textContent === '솔로 플레이 중'
+            && !dom.multiSoloBox.classList.contains('hidden') && dom.multiRoomCard.classList.contains('hidden')
+            && dom.netCount.classList.contains('hidden') && dom.emojiBar.classList.contains('hidden') && net.peers.size === 0;
+          // 6) 코드 입력 입장(소문자 → 대문자 정규화) + 잘못된 코드 거절
+          dom.multiRoomInput.value = 'zz';
+          dom.multiJoin.click();
+          const badCodeOk = net.room === null && /4자리/.test(dom.toast.textContent) && net.status === 'solo';
+          dom.multiRoomInput.value = 'ab12';
+          dom.multiJoin.click();
+          await sleep(80);
+          const joinOk = net.room === 'AB12' && net.status === 'online' && dom.multiStatus.textContent === '방 AB12 · 1명 접속' && dom.multiCode.textContent === 'AB12';
+          dom.multiLeave.click();
+          dom.multiClose.click();
+          const endClosed = !multiOpen && dom.multiPanel.classList.contains('hidden');
+          chk('multiplayer-room-ui', startBtnOk && hudOk && brandOk && modalOk && roomOk && peerOk && leaveOk && badCodeOk && joinOk && endClosed,
+            `startBtn=${startBtnOk} hud=${hudOk} z=${brandOk} modal=${modalOk} room=${roomOk} (code=${roomCode} name=${net.name}) peer=${peerOk} leave=${leaveOk} badCode=${badCodeOk} join=${joinOk} closed=${endClosed} link=${link}`);
+        } catch (err) {
+          chk('multiplayer-room-ui', false, 'exception ' + ((err && err.message) || err));
+        } finally {
+          try { net.leave(); } catch { /* ignore */ }
+          net.WebSocketImpl = realWS; net.connectTimeoutMs = prevTimeout; net.brokers = prevBrokers;
+          if (prevName) net.name = prevName;
+          try { if (prevNameSaved === null) localStorage.removeItem(MULTI_NAME_KEY); else localStorage.setItem(MULTI_NAME_KEY, prevNameSaved); } catch { /* ignore */ }
+          closeMulti(); renderMultiUI();
+        }
+      }
+      {
+        // 14b) 20261226c: 브로커 폴백 — 첫 브로커가 응답 없이 멈춰도 정해진 시간 뒤 다음 브로커로 넘어가고,
+        //      재연결로 소켓이 교체(새 시도)돼도 새 시도의 폴백 타이머가 살아서 다음 브로커로 넘어간다
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        const realWS = net.WebSocketImpl, realTimeout = net.connectTimeoutMs, realBrokers = net.brokers;
+        const prevName = net.name;
+        const created = [];
+        let phase = 'hang';
+        class HybridWS {
+          constructor(url) {
+            this.url = url; this.readyState = 0; this.closed = false; created.push(this);
+            if (phase === 'ok') this._t = setTimeout(() => { if (this.closed) return; this.readyState = 1; this.onopen && this.onopen({}); }, 4);
+          }
+          send(data) {
+            const u8 = data instanceof Uint8Array ? data : new Uint8Array(data);
+            if (phase !== 'ok') return;
+            if ((u8[0] >> 4) === 1) setTimeout(() => { if (this.closed || this.readyState !== 1) return; this.onmessage && this.onmessage({ data: new Uint8Array([0x20, 0x02, 0x00, 0x00]).buffer }); }, 4);
+          }
+          close() { if (this.closed) return; this.closed = true; this.readyState = 3; clearTimeout(this._t); }
+        }
+        let infoB = '';
+        try {
+          if (net.room) net.leave();
+          net.WebSocketImpl = HybridWS; net.connectTimeoutMs = 70;
+          net.brokers = ['wss://a.test/mqtt', 'wss://b.test/mqtt', 'wss://c.test/mqtt'];
+          phase = 'hang';
+          net.joinRoom({ room: 'FALL', name: prevName || '폴백' });
+          await sleep(20);
+          const a1 = net.currentUrl === 'wss://a.test/mqtt' && net.status === 'connecting' && net.connected === false && net.debugInfo().fallbackActive === true;
+          const att0 = net.attempt;
+          net._openBroker(net.brokerIdx); // 재연결이 새 소켓으로 교체하는 상황
+          await sleep(15);
+          const a2 = net.attempt === att0 + 1 && net.debugInfo().fallbackActive === true && net.currentUrl === 'wss://a.test/mqtt';
+          phase = 'ok';
+          await sleep(140);
+          const replacedFallbackOk = a1 && a2 && net.currentUrl === 'wss://b.test/mqtt' && net.status === 'online' && net.debugInfo().stats.fallbacks >= 1;
+          const finalOk = created.some((w) => w.url === 'wss://b.test/mqtt');
+          infoB = `a1=${a1} a2=${a2} url=${net.currentUrl} status=${net.status} fallbacks=${net.debugInfo().stats.fallbacks} created=${created.map((w) => w.url.split('//')[1]).join(',')}`;
+          chk('multiplayer-broker-fallback', replacedFallbackOk && finalOk, infoB);
+        } catch (err) {
+          chk('multiplayer-broker-fallback', false, 'exception ' + ((err && err.message) || err) + ' ' + infoB);
+        } finally {
+          try { net.leave(); } catch { /* ignore */ }
+          net.WebSocketImpl = realWS; net.connectTimeoutMs = realTimeout; net.brokers = realBrokers;
+          if (prevName) net.name = prevName;
+          renderMultiUI();
+        }
+      }
+      {
+        // 14c) 20261226c: 가상 원격 피어 state 수신 → 3D 블록 아바타·닉네임 스프라이트·손 아이템/방어구·배낭/탑승 반영 · 보간 · 타임아웃 제거
+        //      (소켓 없이 로컬 메시지 핸들러 경로 그대로 시뮬레이션 — 네트워크 불필요)
+        let infoC = '';
+        try {
+          clearRemotes();
+          if (net.room) net.leave();
+          net.room = 'TST1'; // 소켓 없이 방 토픽만 설정 → _onMessage 로컬 시뮬레이션
+          const send = (id, obj) => net._onMessage(`${TOPIC_ROOT}TST1/${id}`, JSON.stringify(obj));
+          debug.newWorld(); tick(1 / 60, true);
+          const px = player.pos.x, pz = player.pos.z;
+          const ax = px + 8, az = pz + 2, gy = heightAt(ax, az);
+          const equip = { helm: 'iron_helm', chest: 'leather_armor', boots: null, pack: 'explorer_pack' };
+          send('peera1', { t: 'state', id: 'peera1', name: '지우', x: ax, y: gy, z: az, yaw: 0.6, anim: 'walk', heldItem: 'meat', equip, ridingSpecies: null, hp: 88 });
+          const av = remotes.get('peera1');
+          const created = !!av && av.group.parent === scene && av.rig && av.rig.group.children.length > 0 && av.plate && av.plate.isSprite === true
+            && av.plate.userData.label === '지우' && !!av.plate.material.map && !!av.plate.material.map.image && av.plate.material.map.image.width > 0;
+          // 외형: 손에 든 고기 · 투구/가슴 방어구 · 탐험가 배낭 · 모자/셔츠 포인트 컬러(기본 탐험가와 다른 색)
+          const lookOk = av.rig.heldKind === 'meat' && av.rig.heldGroup.visible && av.rig.armor.helm === true && av.rig.armor.chest === true && av.rig.armor.boots === false && av.rig.packKind === 'explorer_pack';
+          const tintOk = av.rig.torso.children[0] && explorer.torso.children[0] && av.rig.torso.children[0].material.color.getHex() !== explorer.torso.children[0].material.color.getHex()
+            && av.rig.headG.children.some((c) => c.isMesh) && /^#[0-9a-f]{6}$/i.test(colorForId('peera1'));
+          // 이동 보간: 스냅샷 2개 사이(130ms 지연 재생) 중간 위치 → 마지막 스냅샷 위치
+          const t0 = 1000.0;
+          av.snaps.length = 0;
+          av.applyState({ name: '지우', x: ax, y: gy, z: az, yaw: 0.6, anim: 'walk', heldItem: 'meat', equip, ridingSpecies: null, hp: 88 }, t0);
+          av.applyState({ name: '지우', x: ax + 10, y: gy, z: az, yaw: 0.6, anim: 'walk', heldItem: 'meat', equip, ridingSpecies: null, hp: 88 }, t0 + 0.2);
+          av.update(0.016, t0 + 0.2); // target=t0+0.07 → k=0.35 → ax+3.5
+          const midX = av.pos.x, midOk = Math.abs(midX - (ax + 3.5)) < 0.6 && Math.abs(av.group.position.x - (ax + 3.5)) < 0.6;
+          av.update(0.016, t0 + 0.6); // 마지막 스냅샷
+          const endOk = Math.abs(av.pos.x - (ax + 10)) < 0.05 && Math.abs(av.group.position.x - (ax + 10)) < 0.05;
+          // 탑승 반영: 탑승 공룡 모델(랩터) 위 좌석에 앉는다
+          av.applyState({ name: '지우', x: ax + 12, y: gy, z: az, yaw: 0.6, anim: 'ride', heldItem: 'meat', equip, ridingSpecies: 'raptor', hp: 88 }, t0 + 0.6);
+          av.update(0.016, t0 + 0.9);
+          const mountOk = !!av.mount && av.mount.id === 'raptor' && av.mount.rig.group.parent === scene && av.rig.riding === true
+            && av.group.position.y > av.mount.rig.group.position.y + 0.5 && Math.abs(av.mount.rig.group.position.x - (ax + 12)) < 2;
+          // 닉네임 변경 반영 (캔버스 스프라이트 다시 그림)
+          send('peera1', { t: 'state', id: 'peera1', name: '지우형', x: ax + 12, y: gy, z: az, yaw: 0.6, anim: 'ride', heldItem: 'meat', equip, ridingSpecies: 'raptor', hp: 88 });
+          const nameOk = av.name === '지우형' && av.plate.userData.label === '지우형';
+          // 협동 이벤트(이모지·알 설치·부화) 수신 — 예외 없이 토스트/이펙트 처리
+          let evOk = false;
+          try {
+            send('peera1', { t: 'emoji', e: '👋', name: '지우형' });
+            send('peera1', { t: 'egg_placed', egg: 'egg_dino', x: ax + 1, z: az + 1, name: '지우형' });
+            send('peera1', { t: 'egg_hatched', egg: 'egg_dino', hybrid: 'indominus', x: ax + 1, z: az + 1, name: '지우형' });
+            evOk = /지우형 님의 알이 부화했어/.test(dom.toast.textContent);
+          } catch { evOk = false; }
+          // 10초 타임아웃 → 아바타·탑승 모델 씬에서 깔끔히 제거
+          net.peers.get('peera1').lastSeen = Date.now() - (net.peerTimeoutMs + 500);
+          const prunedN = net.pruneNow();
+          const timeoutOk = prunedN === 1 && !remotes.has('peera1') && av.group.parent === null && scene.children.indexOf(av.group) < 0
+            && (!av.mount || av.mount.rig.group.parent === null) && net.peers.size === 0;
+          // bye → 즉시 제거
+          send('peerb2', { t: 'state', id: 'peerb2', name: '아빠', x: px - 6, y: heightAt(px - 6, pz - 2), z: pz - 2, yaw: 0, anim: 'idle', heldItem: null, equip: {}, ridingSpecies: null, hp: 100 });
+          const av2 = remotes.get('peerb2');
+          send('peerb2', { t: 'bye', id: 'peerb2' });
+          const byeOk = !!av2 && !remotes.has('peerb2') && av2.group.parent === null && net.peers.size === 0;
+          // 같은 방 시작 지점: 친구 아바타가 있으면 그 곁에서 시작 · 없으면 방 코드로 정해지는 같은 야영지
+          send('peerc3', { t: 'state', id: 'peerc3', name: '친구', x: px, y: heightAt(px, pz), z: pz, yaw: 0, anim: 'idle', heldItem: null, equip: {}, ridingSpecies: null, hp: 100 });
+          const spBuddy = debug.newWorld(); tick(1 / 60, true);
+          const buddySpawnOk = !!spBuddy && !!spBuddy.nearBuddy && Math.hypot(player.pos.x - px, player.pos.z - pz) < 14;
+          clearRemotes();
+          const spR1 = debug.newWorld(), spR2 = debug.newWorld();
+          const roomSpawnOk = !!spR1 && !!spR2 && spR1.mpRoom === 'TST1' && spR2.mpRoom === 'TST1'
+            && Math.abs(spR1.x - spR2.x) < 0.01 && Math.abs(spR1.z - spR2.z) < 0.01 && !spR1.nearBuddy;
+          // 보낼 로컬 state 필드
+          const ls = localNetState();
+          const stateOk = !!ls && ['name', 'x', 'y', 'z', 'yaw', 'anim', 'heldItem', 'equip', 'ridingSpecies', 'hp'].every((k) => k in ls)
+            && isFinite(ls.x) && isFinite(ls.y) && isFinite(ls.z) && isFinite(ls.yaw) && ['idle', 'walk', 'run', 'swim', 'ride'].includes(ls.anim)
+            && typeof ls.equip === 'object' && 'helm' in ls.equip && 'pack' in ls.equip;
+          infoC = `created=${created} look=${lookOk} tint=${tintOk} mid=${midOk}(${midX.toFixed(2)} vs ${(ax + 3.5).toFixed(2)}) end=${endOk} mount=${mountOk} name=${nameOk} events=${evOk} timeout=${timeoutOk} bye=${byeOk} buddySpawn=${buddySpawnOk} roomSpawn=${roomSpawnOk} state=${stateOk}`;
+          chk('multiplayer-remote-avatar', created && lookOk && tintOk && midOk && endOk && mountOk && nameOk && evOk && timeoutOk && byeOk && buddySpawnOk && roomSpawnOk && stateOk, infoC);
+        } catch (err) {
+          chk('multiplayer-remote-avatar', false, 'exception ' + ((err && err.message) || err) + ' ' + infoC);
+        } finally {
+          clearRemotes();
+          if (net) { net.peers.clear(); net.room = null; net.running = false; net.status = 'solo'; net._emitPeers(); }
+          renderMultiUI();
+        }
       }
 
       // 최종 렌더·정리

@@ -1,5 +1,5 @@
 // DINO TAMER — 탐험가 플레이어 모델 (걷기·공격·탑승 자세)
-import THREE from './three.js?v=20261226b';
+import THREE from './three.js?v=20261226c';
 
 // iOS Safari는 viewport user-scalable=no를 무시하므로 터치 이벤트 레벨에서 더블탭·핀치 확대를 완전 차단한다.
 // (index.html 인라인 가드 + style.css touch-action + 본 가드의 3중 방어)
@@ -36,6 +36,16 @@ function mesh(parent, geo, color, x = 0, y = 0, z = 0, opts = {}) {
 }
 
 // 핫바에서 고른 아이템이 오른손에 실제로 들려 보이는 3D 소품 (손바닥 기준 원점 = 손 위치)
+// 20261226c: 혈청 주사기 색 — 종마다 구분되게 (티렉스 빨강·랩터 초록·카르노 주황, 나머지는 id 해시 팔레트)
+function serumColorFor(kind) {
+  if (kind === 'serum_rex') return 0xe24a3c;
+  if (kind === 'serum_raptor') return 0x4fc95a;
+  if (kind === 'serum_carno') return 0xff9a3c;
+  let h = 0;
+  for (let i = 0; i < kind.length; i++) h = (h * 33 + kind.charCodeAt(i)) >>> 0;
+  const cols = [0x3fc8e0, 0xb58cff, 0xffd166, 0xff7ac8, 0x8bd450, 0x6fa8ff, 0xff8b5e, 0x5fe0c0];
+  return cols[h % cols.length];
+}
 function buildHeldItem(kind) {
   const g = new THREE.Group();
   g.name = 'held-' + kind;
@@ -107,9 +117,10 @@ function buildHeldItem(kind) {
     part(new THREE.CylinderGeometry(0.045, 0.045, 0.065, 7), 0xc9a66b, 0, 0.34, 0.04, { roughness: 0.85, rot: [0.18, 0, 0.1] });
     // 손에서 바깥쪽 위로 비스듬히 들려 자루와 돌날이 실루엣으로 또렷하게 보이게
     g.rotation.set(0.06, 0.12, -0.88);
-  } else if (kind === 'syringe' || kind === 'serum_rex' || kind === 'serum_raptor' || kind === 'serum_indo') {
+  } else if (kind === 'syringe' || (typeof kind === 'string' && kind.startsWith('serum_'))) {
     // 20261226b: 💉 주사기 — 빈 주사기(하늘빛 유리통)·혈청 주사기(채취한 혈청 색 액체가 든 주사기)
-    const serumCol = kind === 'serum_rex' ? 0xe24a3c : kind === 'serum_raptor' ? 0x4fc95a : kind === 'serum_indo' ? 0xa65be0 : 0;
+    // 20261226c: 혈청은 일반 공룡 51종 각자의 serum_<종>. 티렉스=빨강·랩터=초록·카르노=주황, 나머지는 종마다 고유 색
+    const serumCol = kind === 'syringe' ? 0 : serumColorFor(kind);
     part(new THREE.BoxGeometry(0.09, 0.3, 0.09), 0xcfe9f5, 0, 0.1, 0.05, { roughness: 0.3, metalness: 0.1, flat: true, rot: [0.12, 0, 0] });
     part(new THREE.BoxGeometry(0.13, 0.035, 0.13), 0x8fa6b2, 0, -0.06, 0.02, { roughness: 0.5, flat: true });
     part(new THREE.BoxGeometry(0.045, 0.16, 0.045), 0x6c7a85, 0, -0.15, 0.0, { roughness: 0.5, flat: true });
@@ -137,11 +148,12 @@ function buildHeldItem(kind) {
   return g;
 }
 
-export function buildExplorer() {
+// opts: 멀티플레이 원격 아바타용 포인트 컬러 변조 (없으면 기본 탐험가 색)
+export function buildExplorer(opts = {}) {
   const group = new THREE.Group();
   const body = new THREE.Group();
   group.add(body);
-  const SKIN = 0xe0b088, SHIRT = 0x5f7d4a, SHORTS = 0x8a7a4e, BOOT = 0x4a3424, HAT = 0xcdb47c, PACK = 0x8a5a32;
+  const SKIN = opts.skin ?? 0xe0b088, SHIRT = opts.shirt ?? 0x5f7d4a, SHORTS = opts.shorts ?? 0x8a7a4e, BOOT = opts.boot ?? 0x4a3424, HAT = opts.hat ?? 0xcdb47c, PACK = opts.pack ?? 0x8a5a32;
 
   // 20261225a: 로블록스풍 네모네모 블록 캐릭터 — 둥근 캡슐·구 대신 각진 박스(BoxGeometry)로만 구성
   function leg(side) {
@@ -232,16 +244,28 @@ export function buildExplorer() {
   heldGroup.visible = false;
   armR.el.add(heldGroup);
   const heldMeshes = {};
-  for (const k of ['meat', 'fish', 'plant', 'wood', 'stone', 'saddle', 'axe', 'syringe', 'serum_rex', 'serum_raptor', 'serum_indo', 'egg_dino', 'egg_indominus', 'egg_indoraptor', 'egg_scorpios']) {
+  for (const k of ['meat', 'fish', 'plant', 'wood', 'stone', 'saddle', 'axe', 'syringe', 'serum_rex', 'serum_raptor', 'serum_carno', 'egg_dino', 'egg_indominus', 'egg_indoraptor', 'egg_scorpios']) {
     const item = buildHeldItem(k);
     item.visible = false;
     heldGroup.add(item);
     heldMeshes[k] = item;
   }
+  // 20261226c: 일반 공룡 51종의 고유 혈청(serum_<종>)은 손에 들 때 처음 한 번만 만들어 캐시한다
+  function ensureHeldMesh(kind) {
+    if (!kind) return null;
+    if (heldMeshes[kind]) return heldMeshes[kind];
+    if (!kind.startsWith('serum_')) return null;
+    const item = buildHeldItem(kind);
+    item.visible = false;
+    heldGroup.add(item);
+    heldMeshes[kind] = item;
+    return item;
+  }
 
   const rig = {
     group, body, torso, headG, legL, legR, armL, armR, heldGroup, heldMeshes,
     riding: false, swingT: 0, phase: 0, heldKind: null,
+    armor: { helm: false, chest: false, boots: false }, packKind: null,
     // 20261225a: 장갑(방어구) 외형 — 투구·가슴·부츠 색상 박스 표시
     setEquipment(eq = {}) {
       const col = (id) => id && /^iron_/.test(id) ? 0x9aa4ae : id && /^bone_/.test(id) ? 0xddd6c2 : id && /^obsidian_/.test(id) ? 0x3b2f4a : 0x8a5a32;
@@ -251,11 +275,13 @@ export function buildExplorer() {
       if (eq.chest) { const c = col(eq.chest); chestArmor.material.color.setHex(c); padL.material.color.setHex(c); padR.material.color.setHex(c); }
       legL.bootArmor.visible = !!eq.boots; legR.bootArmor.visible = !!eq.boots;
       if (eq.boots) { const c = col(eq.boots); legL.bootArmor.material.color.setHex(c); legR.bootArmor.material.color.setHex(c); }
+      this.armor = { helm: !!eq.helm, chest: !!eq.chest, boots: !!eq.boots };
     },
     setBackpack(kind) {
       packSmall.visible = packSmallRoll.visible = kind === 'small_pack';
       packExp.visible = packExpTop.visible = kind === 'explorer_pack';
       packMega.visible = packMegaTop.visible = kind === 'mega_pack';
+      this.packKind = kind || null;
     },
     swing() { this.swingT = 0.34; },
     // 손에 보이는 소품 목록(핫바에서 고른 아이템만). 기본 창 같은 상시 소품은 없다.
@@ -271,7 +297,7 @@ export function buildExplorer() {
       return true;
     },
     setHeldItem(kind) {
-      const k = kind && heldMeshes[kind] ? kind : null;
+      const k = kind && ensureHeldMesh(kind) ? kind : null;
       this.heldKind = k;
       for (const name in heldMeshes) heldMeshes[name].visible = (name === k);
       heldGroup.visible = !!k;
