@@ -8,7 +8,7 @@
 //    close 이벤트는 현재 시도가 아니므로 무시된다 → 폴백(예비 브로커 전환)이 사라지지 않는다.
 //  · 브로커가 끊기거나 실패해도 예외를 밖으로 던지지 않는다 → 게임은 솔로 플레이 그대로 계속.
 
-export const APP_VERSION = '20261226e';
+export const APP_VERSION = '20261226f';
 
 /* ── 브로커 후보 (앞에서부터 시도, 실패하면 다음으로) ────────────── */
 export const BROKERS = [
@@ -65,7 +65,7 @@ export function roomFromUrl(href) {
     return isValidRoom(r) ? r : null;
   } catch (e) { return null; }
 }
-/** 초대 링크 — ?v=20261226e&room=XXXX */
+/** 초대 링크 — ?v=20261226f&room=XXXX */
 export function inviteLink(code, opts = {}) {
   const version = opts.version || APP_VERSION;
   const base = opts.href || (typeof location !== 'undefined' ? location.href : 'http://localhost/');
@@ -498,7 +498,7 @@ export class Net {
   sendEmoji(emoji) { return this.sendEvent('emoji', { e: String(emoji || '').slice(0, 4) }); }
   sendEggPlaced(egg, x, z) { return this.sendEvent('egg_placed', { egg, x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 }); }
   sendEggHatched(egg, x, z, hybrid) { return this.sendEvent('egg_hatched', { egg, hybrid, x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 }); }
-  // 20261226e: 같은 방 친구 화면에도 설치한 3D 제작대가 보이도록 설치 좌표를 알린다
+  // 20261226f: 같은 방 친구 화면에도 설치한 3D 제작대가 보이도록 설치 좌표를 알린다
   sendWorkbenchPlaced(x, z) { return this.sendEvent('workbench_placed', { x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10 }); }
 
   /* ── 받기 (브로커 없이 로컬 시뮬레이션에서도 그대로 동작) ──────── */

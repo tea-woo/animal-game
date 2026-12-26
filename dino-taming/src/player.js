@@ -1,5 +1,5 @@
 // DINO TAMER — 탐험가 플레이어 모델 (걷기·공격·탑승 자세)
-import THREE from './three.js?v=20261226e';
+import THREE from './three.js?v=20261226f';
 
 // iOS Safari는 viewport user-scalable=no를 무시하므로 터치 이벤트 레벨에서 더블탭·핀치 확대를 완전 차단한다.
 // (index.html 인라인 가드 + style.css touch-action + 본 가드의 3중 방어)
@@ -62,7 +62,14 @@ function buildHeldItem(kind) {
     return m;
   };
 
-  if (kind === 'stone') {
+  if (kind === 'starter_rock') {
+    // 20261226f: 🪨 바위(시작 기본 도구) — 묵직한 각진 큰 바위/주먹돌(블록풍). 작은 전리품 돌 조각(stone)과 크기·모양으로 확실히 구분
+    part(new THREE.BoxGeometry(0.3, 0.25, 0.27), 0x7f878d, 0, 0.13, 0.07, { flat: true, roughness: 0.95, rot: [0.12, 0.28, 0.08] });
+    part(new THREE.BoxGeometry(0.19, 0.15, 0.18), 0x646c72, 0.03, 0.3, 0.05, { flat: true, roughness: 0.97, rot: [0.3, 0.55, 0.12] });
+    part(new THREE.BoxGeometry(0.15, 0.14, 0.14), 0x9aa2a6, -0.14, 0.08, 0.12, { flat: true, roughness: 0.88, rot: [0.2, 0.6, 0.1] });
+    part(new THREE.BoxGeometry(0.12, 0.1, 0.13), 0xb4bab9, 0.13, 0.07, 0.15, { flat: true, roughness: 0.85, rot: [0.1, 0.3, 0.15] });
+    part(new THREE.BoxGeometry(0.11, 0.08, 0.1), 0x565d63, 0.02, 0.02, -0.09, { flat: true, roughness: 0.98, rot: [0.2, 0.2, 0.1] });
+  } else if (kind === 'stone') {
     part(new THREE.DodecahedronGeometry(0.16, 0), 0x8d9296, 0, 0.07, 0.08, { flat: true, roughness: 0.92, rot: [0.35, 0.25, 0.3] });
     part(new THREE.DodecahedronGeometry(0.08, 0), 0x6e7479, 0.1, 0.14, 0.11, { flat: true, roughness: 0.95, rot: [0.7, 0.2, 0.4] });
     part(new THREE.DodecahedronGeometry(0.055, 0), 0xb9bbb8, -0.1, 0.02, 0.12, { flat: true, roughness: 0.85, rot: [0.2, 0.5, 0.1] });
@@ -145,7 +152,7 @@ function buildHeldItem(kind) {
     }
     g.rotation.set(0.08, 0.2, -0.12);
   } else if (kind === 'workbench') {
-    // 20261226e: 🔨 제작대(휴대용 미니어처) — 작은 나무 작업대: 상판·다리 4개·하부 선반·작은 망치
+    // 20261226f: 🔨 제작대(휴대용 미니어처) — 작은 나무 작업대: 상판·다리 4개·하부 선반·작은 망치
     const w = 0xb58552, wd = 0x6a4523, wl = 0xd0a36a, mt = 0x9aa3ab, md = 0x5f6a72;
     part(new THREE.BoxGeometry(0.44, 0.06, 0.28), w, 0, 0.16, 0.03, { roughness: 0.86, flat: true });
     part(new THREE.BoxGeometry(0.47, 0.03, 0.05), wl, 0, 0.195, 0.16, { roughness: 0.8, flat: true });
@@ -259,7 +266,7 @@ export function buildExplorer(opts = {}) {
   heldGroup.visible = false;
   armR.el.add(heldGroup);
   const heldMeshes = {};
-  for (const k of ['meat', 'fish', 'plant', 'wood', 'stone', 'saddle', 'axe', 'syringe', 'serum_rex', 'serum_raptor', 'serum_carno', 'egg_dino', 'egg_indominus', 'egg_indoraptor', 'egg_scorpios', 'workbench']) {
+  for (const k of ['meat', 'fish', 'plant', 'wood', 'stone', 'starter_rock', 'saddle', 'axe', 'syringe', 'serum_rex', 'serum_raptor', 'serum_carno', 'egg_dino', 'egg_indominus', 'egg_indoraptor', 'egg_scorpios', 'workbench']) {
     const item = buildHeldItem(k);
     item.visible = false;
     heldGroup.add(item);

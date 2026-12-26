@@ -1,8 +1,8 @@
 // DINO TAMER — 선사시대 오픈 월드 (초원·정글·화산·사막·설원·해변/바다 바이옴)
 // 20261216b: 월드 반경 140m → 800m (1,600m × 1,600m, 면적 약 32배) 대확장
-import THREE from './three.js?v=20261226e';
-import { clamp, lerp, smoothstep, mulberry32, rgb, mixRgb, TAU } from './util.js?v=20261226e';
-import { groundTexture, skyTexture, cloudTexture, glowTexture } from './textures.js?v=20261226e';
+import THREE from './three.js?v=20261226f';
+import { clamp, lerp, smoothstep, mulberry32, rgb, mixRgb, TAU } from './util.js?v=20261226f';
+import { groundTexture, skyTexture, cloudTexture, glowTexture } from './textures.js?v=20261226f';
 
 export const WORLD = {
   radius: 800,          // 대륙 반경 — 지름 1,600m (기존 280m의 약 5.7배)
@@ -632,7 +632,7 @@ export function makeHybridEgg(color = 0x3a3540, glow = 0xb58cff) {
   return g;
 }
 
-// 20261226e: 바닥 설치형 3D 제작대 — 네모네모 블록풍 나무 작업대
+// 20261226f: 바닥 설치형 3D 제작대 — 네모네모 블록풍 나무 작업대
 //   나무 상판(2겹 판자 테두리) · 다리 4개 + 가로 보강 · 하부 선반 · 망치 · 톱 · 판자 더미 · 못 상자 · 작은 톱니바퀴 장식
 //   모든 메쉬를 직접 레이캐스트해 어느 부위를 탭해도 잡히도록 group 전체에 workbenchModel 태그를 남긴다.
 export function makeWorkbench() {

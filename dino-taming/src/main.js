@@ -1,17 +1,17 @@
 // DINO TAMER — 메인 게임 루프 (탐험·채집·길들이기·탑승·스킬·성격 AI·바이옴·해양)
-import THREE from './three.js?v=20261226e';
-import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261226e';
+import THREE from './three.js?v=20261226f';
+import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261226f';
 import {
   buildWorld, heightAt, biomeAt, WORLD, BIOMES, isDeepWater, riverDist, RIVER,
   makeCarrot, makeCabbage, makePumpkin, makeBerryBush, makeFernShoot, makeAvocado,
   makePine, makeBroadleaf, makePalm, makeDeadTree, makeRock, makeDinoEggNest, makeHybridEgg, makeWorkbench,
-} from './world.js?v=20261226e';
-import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261226e';
-import { buildDino } from './dinomodels.js?v=20261226e';
-import { buildExplorer, installZoomGuards } from './player.js?v=20261226e';
-import { Sfx } from './audio.js?v=20261226e';
-import { heartTexture, glowTexture } from './textures.js?v=20261226e';
-import { Net, BROKERS, TOPIC_ROOT, makeRoomCode, sanitizeRoom, isValidRoom, sanitizeName, roomFromUrl, inviteLink, colorForId, PEER_COLORS, APP_VERSION, NAME_MAX } from './net.js?v=20261226e';
+} from './world.js?v=20261226f';
+import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261226f';
+import { buildDino } from './dinomodels.js?v=20261226f';
+import { buildExplorer, installZoomGuards } from './player.js?v=20261226f';
+import { Sfx } from './audio.js?v=20261226f';
+import { heartTexture, glowTexture } from './textures.js?v=20261226f';
+import { Net, BROKERS, TOPIC_ROOT, makeRoomCode, sanitizeRoom, isValidRoom, sanitizeName, roomFromUrl, inviteLink, colorForId, PEER_COLORS, APP_VERSION, NAME_MAX } from './net.js?v=20261226f';
 
 /* ── 전역 상태 ───────────────────────────────────────── */
 let renderer, scene, camera, world, sfx, explorer;
@@ -21,14 +21,18 @@ const app = {
   camYaw: Math.PI, camPitch: 0.27, camFollowPause: 0, shake: 0,
   skillCd: {}, lastSkill: null, best: {}, partyPanelOpen: false, toastT: 0, debugInput: null,
   craftOpen: false, craftTab: 'craft', craft: { saddle: 0, axe: 0, incubator: 0 }, hintT: 0, craftBenchId: null,
+  // 20261226f: 🎒 가방 그리드에서 선택한 아이템 (선택 강조 + 선택 아이템 바) · 0 = 선택 없음
+  bagSel: null,
   // 20261218a: 매 게임 랜덤 스폰 지점 · 월드 자동 저장
   spawn: { x: 0, z: 0, zone: 'camp', biome: 'plains' }, saveT: 0, lastSaveAt: 0,
 };
-// 20261225a: 시작 인벤토리 — 사용자 확정 "처음에는 돌 1개만" (먹이·목재·기타 자원 전부 0개)
-const START_INV = { meat: 0, fish: 0, plant: 0, wood: 0, stone: 1 };
-// 20261226a: 시작 핫바에는 🪨 돌 1칸만 — 0개 아이템이 회색으로 깔리지 않는다. 새로 얻는 아이템은 빈 자리(최대 7칸)에 자동으로 올라간다
+// 20261226f: 시작 인벤토리 — 🪨 바위(starter_rock) 1개만. 돌(stone)은 전리품 제작 재료라 0개로 시작한다 (먹이·목재·기타 자원 전부 0개)
+const START_INV = { meat: 0, fish: 0, plant: 0, wood: 0, stone: 0, starter_rock: 1 };
+// 20261226f: 🪨 바위(starter_rock) — 시작 전용 기본 채집 도구. 영구 1개 고정(더 못 얻음·소비/버리기 불가), 돌(stone)과 완전히 다른 아이템
+const STARTER_ROCK = 'starter_rock';
+// 20261226a: 시작 핫바에는 🪨 바위 1칸만 — 0개 아이템이 회색으로 깔리지 않는다. 새로 얻는 아이템은 빈 자리(최대 7칸)에 자동으로 올라간다
 const HOTBAR_MAX = 7;
-const INITIAL_HOTBAR = ['stone'];
+const INITIAL_HOTBAR = [STARTER_ROCK];
 const player = {
   pos: new THREE.Vector3(0, heightAt(0, 6), 6), yaw: Math.PI, hp: 100, maxHp: 100,
   riding: null, boat: null, flying: false, alt: 0, swim: false, gait: 0, stepT: 0, dustT: 0, sprinting: false,
@@ -116,7 +120,7 @@ function initCollision() {
   }
   return collStaticCount;
 }
-// 20261226e: 런타임에 추가된 충돌체(바닥 설치형 제작대)도 공간 해시 그리드에 바로 등록해 통과를 막는다
+// 20261226f: 런타임에 추가된 충돌체(바닥 설치형 제작대)도 공간 해시 그리드에 바로 등록해 통과를 막는다
 function addColliderToGrid(c) {
   if (!c || !(c.r > 0) || !isFinite(c.x) || !isFinite(c.z)) return false;
   c.active = true;
@@ -694,14 +698,15 @@ function updateNodes(dt) {
     }
   }
 }
-// 20261225a: 들고 있는 아이템에 따라 채집 속도·피해가 달라진다 — 맨손 금지(0) / 돌 빠름 / 도끼 최강 / 철도끼 최상
+// 20261226f: 들고 있는 아이템에 따라 채집 위력이 달라진다 — 맨손 0 / 🪨 바위(기본 도구) 빠름 / 돌도끼 최강 / 철도끼 최상. 전리품 돌(stone)은 제작 재료라 채집 도구가 아니다(0)
 function nodeDamage() {
   const h = player.heldItem;
   if (!h) return 0; // 20261226a: 맨손으로는 나무·바위를 캐지 못한다 (0 대미지)
   let mul = 0.55;
-  if (h === 'axe') mul = 2.8;
+  if (h === STARTER_ROCK) mul = 1.6;
+  else if (h === 'axe') mul = 2.8;
   else if (h === 'iron_axe') mul = 3.6;
-  else if (h === 'stone') mul = 1.6;
+  else if (h === 'stone') return 0; // 20261226f: 돌은 바위·나무 채집으로 얻는 전리품 제작 재료 — 채집 도구로 쓸 수 없다
   else if (h === 'wood_spear' || h === 'iron_sword') mul = 1.1;
   else if (h === 'wood') mul = 0.8;
   return Math.max(4, Math.round(16 * mul));
@@ -713,7 +718,9 @@ function hitNode(n) {
   if (dmg <= 0) {
     if (app.time > (app.nodeDenyT || 0)) {
       app.nodeDenyT = app.time + 0.9;
-      toast('맨손으로는 못 캐! 돌이나 도끼를 들고 탭해 줘 🪨', 1.8);
+      // 20261226f: 돌(전리품 재료)을 들고 캐면 재료 전용 안내 / 맨손이면 맨손 안내
+      if (player.heldItem === 'stone') toast('돌은 제작 재료야! 🪨 바위나 🪓 도끼를 들고 캐 줘', 1.8);
+      else toast('맨손으로는 못 캐! 🪨 바위나 🪓 돌도끼를 들고 탭해 줘', 1.8);
       sfx.deny();
     }
     return false;
@@ -755,7 +762,7 @@ const ITEMS = {
   fish: { name: '생선', icon: '🐟', cat: 'res', use: '생선을 좋아하는 공룡에게 주기' },
   plant: { name: '채소·열매', icon: '🥬', cat: 'res', use: '채소·열매를 좋아하는 공룡에게 주기' },
   wood: { name: '목재', icon: '🪵', cat: 'res', use: '제작 재료 · 공룡을 살짝 밀쳐내기' },
-  stone: { name: '돌', icon: '🪨', cat: 'res', use: '나무·바위 캐기 / 제작 재료' },
+  stone: { name: '돌', icon: '🪨', cat: 'res', use: '바위·나무를 캐서 얻는 전리품 재료 (돌도끼·제작대·안장 등 제작에 사용)' },
   hide: { name: '가죽', icon: '🟫', cat: 'res', use: '가죽 방어구·배낭 재료' },
   bone: { name: '뼈', icon: '🦴', cat: 'res', use: '뼈 도구·방어구 재료' },
   fiber: { name: '섬유', icon: '🧵', cat: 'res', use: '로프·붕대·배낭 재료' },
@@ -777,7 +784,9 @@ const ITEMS = {
   meat_kibble: { name: '육식 특제 사료', icon: '🍗', cat: 'food', use: '육식 공룡 길들이기·레벨업 (들고 공룡 탭)', recipe: { cost: { meat: 2, bone: 1 } } },
   plant_kibble: { name: '초식 특제 사료', icon: '🥗', cat: 'food', use: '초식 공룡 길들이기·레벨업 (들고 공룡 탭)', recipe: { cost: { plant: 3, fiber: 1 } } },
   fish_kibble: { name: '생선 특제 사료', icon: '🍣', cat: 'food', use: '어식 공룡 길들이기·레벨업 (들고 공룡 탭)', recipe: { cost: { fish: 2, fiber: 1 } } },
-  // 도구·무기 (9)
+  // 도구·무기 (10)
+  // 20261226f: 🪨 바위 — 시작 전용 기본 채집 도구. 영구 1개 고정(더 못 얻음), 나무·바위를 캐는 도구이고 제작 재료가 아니다. 전리품 '돌(stone)'과 완전히 별개
+  starter_rock: { name: '바위', icon: '🪨', cat: 'tool', use: '시작 기본 바위 — 영구 1개 고정, 나무·바위를 캐는 도구(제작 재료 아님)' },
   axe: { name: '돌도끼', icon: '🪓', cat: 'tool', use: '채집·공격 최강 (나무·바위 +1 보너스, 공룡 약화)', recipe: { cost: { wood: 2, stone: 3 } }, once: true, tool: 2.8 },
   wood_spear: { name: '나무 창', icon: '🔱', cat: 'tool', use: '공룡 약화용 전투 무기', recipe: { cost: { wood: 3, fiber: 1 } }, tool: 1.6 },
   stone_spear: { name: '돌 창', icon: '🗡️', cat: 'tool', use: '공룡 약화·사냥 강화 창', recipe: { cost: { wood: 2, stone: 2, fiber: 1 } }, tool: 2.1 },
@@ -790,7 +799,7 @@ const ITEMS = {
   // 20261226b: 유전자 공학 — 빈 주사기로 공룡을 탭하면 그 공룡의 혈청 주사기로 변한다 (빈 주사기 1개 소모)
   syringe: { name: '빈 주사기', icon: '💉', cat: 'tool', bench: true, use: '들고 일반 공룡을 탭해 혈청 주사기로 채취 — 🦖 티렉스 · 랩터 (야생·길들인 동료 모두, 하이브리드 공룡은 불가)', recipe: { cost: { wood: 2, iron: 1, flint: 1 } } },
   // 안장·특수 (4)
-  // 20261226e: 🔨 제작대 — 휴대 메뉴에서 누구나 만들 수 있고, 땅에 설치해 탭하거나 7m 안에서 🔨를 열면 고급 레시피가 열린다
+  // 20261226f: 🔨 제작대 — 휴대 메뉴에서 누구나 만들 수 있고, 땅에 설치해 탭하거나 7m 안에서 🔨를 열면 고급 레시피가 열린다
   workbench: { name: '제작대', icon: '🔨', cat: 'special', use: '들고 땅을 탭해 설치 — 탭하거나 7m 안에서 🔨 제작을 열면 모든 고급 레시피가 열려!', recipe: { cost: { wood: 3, stone: 2 } } },
   saddle: { name: '안장', icon: '🐴', cat: 'special', bench: true, use: '길들인 공룡에게 장착 → 탑승', recipe: { cost: { wood: 3, stone: 2 } } },
   pro_saddle: { name: '고급 강철 안장', icon: '🏇', cat: 'special', bench: true, use: '튼튼한 강철 안장 — 소지 중 탑승 데미지 20% 감소', recipe: { cost: { iron: 3, hide: 2 } } },
@@ -857,13 +866,15 @@ function bagUsed() { let n = 0; for (const k of Object.keys(player.inv)) n += Ma
 function toastBagFull() { toast('🎒 가방이 가득 찼어! 배낭을 만들어 착용해 봐', 2.2); sfx.deny(); }
 function addInv(id, n = 1, silent = false) {
   if (!ITEMS[id]) return false;
+  // 20261226f: 시작 기본 바위는 시작 지급 1개 고정 — 채집·드랍·줍기·제작·상자 등 어떤 경로로도 더 줄 수 없다
+  if (id === STARTER_ROCK) return false;
   if (bagUsed() + n > bagCap()) { if (!silent) toastBagFull(); return false; }
   const had = player.inv[id] || 0;
   player.inv[id] = had + n;
   if (had <= 0) hotbarAutoAdd(id); // 20261226a: 처음 얻은 들 수 있는 아이템은 핫바 빈 자리로 자동으로
   return true;
 }
-/* ── 20261226e: 🔨 설치형 제작대(bench) — 고급 레시피 해금 규칙 ─────────────────
+/* ── 20261226f: 🔨 설치형 제작대(bench) — 고급 레시피 해금 규칙 ─────────────────
    · 휴대 제작(상단 🔨 버튼): 제작대·돌도끼·기본 먹이·기본 회복약 등 생존 기초템은 언제든 가능
    · 고급 장비류(bench: true): 설치된 제작대를 탭(제작대 모드)하거나 제작대 7m 이내에서 🔨를 열어야 해금 */
 const WORKBENCH_RANGE = 7;      // 제작대 7m 이내에서 🔨를 열면 모든 고급 레시피 해금
@@ -976,7 +987,7 @@ function craftItem(id) {
   if (!r) return false;
   if (r.bench && !benchUnlocked()) { toast(BENCH_LOCK_MSG, 2.4); sfx.deny(); return false; }
   if (r.once && app.craft[id] > 0) { toast(`${r.icon} ${r.name}은(는) 이미 가지고 있어요`, 1.8); sfx.deny(); return false; }
-  if (!canCraft(r)) { toast('재료가 부족해요! 🪨 돌을 들고 🌳 나무·🪨 바위를 캐 보세요', 2.4); sfx.deny(); return false; }
+  if (!canCraft(r)) { toast('재료가 부족해요! 🪨 바위를 들고 🌳 나무·🪨 바위를 캐 보세요', 2.4); sfx.deny(); return false; }
   for (const [k, v] of Object.entries(r.cost)) { if (k === 'saddle') app.craft.saddle -= v; else if (k === 'axe') app.craft.axe = 0; else player.inv[k] = (player.inv[k] || 0) - v; }
   if (id === 'saddle') { app.craft.saddle++; hotbarAutoAdd('saddle'); toast('🐴 공룡 안장 완성! 길들인 공룡에게 씌워 탑승하세요', 2.6); }
   else if (id === 'axe') { app.craft.axe = 1; player.inv.axe = 1; hotbarAutoAdd('axe'); toast('🪓 돌도끼 완성! 들고 나무·바위 캐기·공룡 약화에 쓰세요', 2.6); }
@@ -990,9 +1001,10 @@ function craftItem(id) {
 }
 function openCraft(tab, opts = {}) {
   app.craftOpen = true;
-  // 20261226e: 설치된 제작대를 탭해 열면 제작대 모드(그 제작대 전용 해금). 상단 🔨로 열면 null → 7m 이내 제작대 자동 인식
+  // 20261226f: 설치된 제작대를 탭해 열면 제작대 모드(그 제작대 전용 해금). 상단 🔨로 열면 null → 7m 이내 제작대 자동 인식
   app.craftBenchId = opts.workbench ? opts.workbench.uid : null;
   if (tab) app.craftTab = tab;
+  if (tab === 'bag') app.bagSel = null; // 20261226f: 가방을 새로 열면 선택 초기화
   renderCraft();
   dom.craftPanel.classList.remove('hidden');
   sfx.open();
@@ -1000,6 +1012,7 @@ function openCraft(tab, opts = {}) {
 function closeCraft() {
   app.craftOpen = false;
   app.craftBenchId = null;
+  app.bagSel = null;
   dom.craftPanel.classList.add('hidden');
 }
 function costHtml(cost) {
@@ -1016,7 +1029,7 @@ function renderCraft() {
   dom.craftList.classList.remove('hidden');
   if (dom.bagList) dom.bagList.classList.add('hidden');
   if (dom.incubatorList) dom.incubatorList.classList.add('hidden');
-  // 20261226e: 제작대 모드 / 근처 제작대 해금 상태를 맨 위 배너로 알린다
+  // 20261226f: 제작대 모드 / 근처 제작대 해금 상태를 맨 위 배너로 알린다
   const bs = benchState();
   const bsKey = `${bs.unlocked ? 1 : 0}|${bs.via || ''}|${player.inv.workbench || 0}|${player.inv.wood || 0}|${player.inv.stone || 0}|${app.craft.incubator || 0}`;
   app.craftBenchKey = bsKey;
@@ -1054,48 +1067,106 @@ function renderCraft() {
     btn.addEventListener('click', (ev) => { ev.preventDefault(); craftItem(btn.dataset.craft); });
   });
 }
+/* ── 20261226f: 🎒 가방·장비 탭 — 마인크래프트풍 5열 칸 그리드 + 오른쪽 세로 장비 5칸 ──────────────
+   왼쪽: 정사각형 슬롯 그리드(5열, 가방 용량에 맞춰 행 자동 증가 · 최소 25칸 ≥ 22칸). 칸 탭 → 선택 강조 + 아래 선택 아이템 바
+   오른쪽: 세로 1열 장비 슬롯 5칸 — 투구(helm) · 갑옷(chest) · 바지(legs = 준비 중 표시) · 부츠(boots) · 배낭/방패(pack) */
+const BAG_EQ_SLOTS = [
+  ['helm', '투구', '<path d="M4 12a8 8 0 0 1 16 0v4h-4v-3h-2v3H10v-3H8v3H4z"/>'],
+  ['chest', '갑옷', '<path d="M8 4l4 2 4-2 4 3-2 5-2-1v9H8v-9l-2 1-2-5z"/>'],
+  ['legs', '바지', '<path d="M7 4h10v16h-4v-8h-2v8H7z"/>'],
+  ['boots', '부츠', '<path d="M5 5h4v11h2v3H5z M13 5h4v11h2v3h-6z"/>'],
+  ['pack', '배낭', '<path d="M12 3l7 3v5c0 5-3.5 8-7 10-3.5-2-7-5-7-10V6z"/>'],
+];
+function bagSlotCount() { return Math.max(25, Math.ceil(Math.max(bagCap(), 22) / 5) * 5); }
 function renderBag() {
   if (dom.craftList) dom.craftList.classList.add('hidden');
   if (!dom.bagList) return;
   dom.bagList.classList.remove('hidden');
   const eq = player.equip;
-  const slots = [['helm', '투구'], ['chest', '갑옷'], ['boots', '부츠'], ['pack', '배낭']];
-  let html = `<div class="bag-meta">🎒 소지량 <b>${bagUsed()} / ${bagCap()}</b> · 🛡️ 방어력 <b>${playerDefense()}</b></div>`;
-  html += '<div class="bag-slots">' + slots.map(([s, label]) => {
-    const id = eq[s];
-    return `<button type="button" class="bag-slot${id ? ' on' : ''}" data-unequip="${s}">${label}: ${id ? ITEMS[id].icon + ' ' + ITEMS[id].name + ' ✕' : '비어 있음'}</button>`;
-  }).join('') + '</div>';
-  // 핫바에 올라간 아이템 — 가방에 넣기 (20261226a: 올라간 칸만 그리고, 남은 빈 자리는 몇 개인지 보여 준다)
-  html += `<div class="craft-cat">📥 핫바에 올라간 아이템 (${player.hotbar.length}/${HOTBAR_MAX})</div><div class="bag-hot">` + player.hotbar.map((id, i) => {
-    const it = ITEMS[id];
-    if (!it) return '';
-    return `<button type="button" class="bag-hot-slot" data-putbag="${i}">${i + 1}. ${it.icon} ${it.name} ×${invCount(id)} <em>가방에 넣기</em></button>`;
-  }).join('') + (player.hotbar.length < HOTBAR_MAX ? `<button type="button" class="bag-hot-slot empty" disabled>빈 칸 ${HOTBAR_MAX - player.hotbar.length}개 남음</button>` : '') + '</div>';
-  let any = false;
+  if (app.bagSel && (!ITEMS[app.bagSel] || invCount(app.bagSel) <= 0)) app.bagSel = null;
+  const owned = [];
   for (const cat of CAT_ORDER) {
-    const rows = Object.entries(ITEMS).filter(([id, it]) => it.cat === cat && invCount(id) > 0 && !(it.slot && eq[it.slot] === id) && !(it.pack && eq.pack === id));
-    if (!rows.length) continue;
-    any = true;
-    html += `<div class="craft-cat">${CAT_LABEL[cat]}</div>`;
-    for (const [id, it] of rows) {
+    for (const [id, it] of Object.entries(ITEMS)) {
+      if (it.cat !== cat) continue;
       const n = invCount(id);
-      let acts = '';
-      if (it.slot) acts += `<button type="button" data-equip="${id}">장착</button>`;
-      if (it.pack) acts += `<button type="button" data-equip="${id}">착용</button>`;
-      if (it.consume) acts += `<button type="button" data-use="${id}">사용</button>`;
-      if (isHeldKind(id)) acts += `<button type="button" data-hold="${id}">${player.heldItem === id ? '내려놓기' : '들기'}</button>`;
-      if (isHeldKind(id) && !player.hotbar.includes(id)) acts += `<button type="button" data-tohot="${id}">핫바로 꺼내기</button>`;
-      html += `<div class="craft-item"><span class="ci-em">${it.icon}</span><div class="ci-nm"><b>${it.name} ×${n}</b><span>${it.use || ''}</span></div><div class="ci-acts">${acts}</div></div>`;
+      if (n <= 0) continue;
+      if (it.slot && eq[it.slot] === id) continue;
+      if (it.pack && eq.pack === id) continue;
+      owned.push([id, it, n]);
     }
   }
-  if (!any) html += `<div class="bag-empty">아직 가진 아이템이 없어요. 🪨 돌을 들고 🌳 나무·바위를 캐 보세요!</div>`;
+  const slotCount = bagSlotCount();
+  let html = `<div class="bag-meta">🎒 소지량 <b>${bagUsed()} / ${bagCap()}</b> · 🛡️ 방어력 <b>${playerDefense()}</b> · 📦 칸 <b>${owned.length}/${slotCount}</b></div>`;
+  html += '<div class="bag-main"><div class="bag-grid" role="listbox" aria-label="가방 칸">';
+  for (let i = 0; i < slotCount; i++) {
+    const row = owned[i];
+    if (!row) { html += '<div class="bag-cell empty" aria-hidden="true"></div>'; continue; }
+    const [id, it, n] = row;
+    const sel = app.bagSel === id;
+    const hotIdx = player.hotbar.indexOf(id);
+    const cls = 'bag-cell' + (sel ? ' sel' : '') + (it.cat === 'tool' ? ' tool' : '') + (id === STARTER_ROCK ? ' starter' : '');
+    const label = `${it.name} ${n}개` + (id === STARTER_ROCK ? ' (시작 도구 · 고정)' : '');
+    html += `<button type="button" class="${cls}" data-bagsel="${id}" role="option" aria-selected="${sel ? 'true' : 'false'}" aria-label="${label}" title="${it.name}">`
+      + `<span class="bc-ico">${it.icon}</span><b class="bc-num">${n}</b>`
+      + (hotIdx >= 0 ? `<span class="bc-hot" aria-hidden="true">${hotIdx + 1}</span>` : '')
+      + `</button>`;
+  }
+  html += '</div><div class="bag-equip" aria-label="장비 슬롯">';
+  for (const [slot, label, svg] of BAG_EQ_SLOTS) {
+    const id = slot === 'legs' ? null : eq[slot];
+    const it = id && ITEMS[id] ? ITEMS[id] : null;
+    const cls = 'bag-eq-slot' + (it ? ' on' : '') + (slot === 'legs' ? ' locked' : '');
+    const aria = slot === 'legs' ? '바지 (준비 중)' : `${label}${it ? ' — ' + it.name + ' (탭해서 해제)' : ' — 비어 있음'}`;
+    html += `<button type="button" class="${cls}" data-eqslot="${slot}" aria-label="${aria}" title="${aria}">`
+      + (it ? `<span class="beq-ico">${it.icon}</span>` : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">${svg}</svg>`)
+      + `</button>`;
+  }
+  html += '</div></div>';
+  // 선택 아이템 바 — 이름·설명 + 원터치 액션 버튼(핫바로 이동 / 핫바에서 빼기 / 장착 / 사용 / 손에 들기)
+  const selId = app.bagSel;
+  if (selId && ITEMS[selId] && invCount(selId) > 0) {
+    const it = ITEMS[selId], n = invCount(selId);
+    let acts = '';
+    if (it.slot) acts += `<button type="button" class="bsb-btn equip" data-equip="${selId}">장착</button>`;
+    if (it.pack) acts += `<button type="button" class="bsb-btn equip" data-equip="${selId}">착용</button>`;
+    if (it.consume) acts += `<button type="button" class="bsb-btn" data-use="${selId}">사용</button>`;
+    if (isHeldKind(selId) && selId !== STARTER_ROCK) {
+      if (!player.hotbar.includes(selId)) acts += `<button type="button" class="bsb-btn hot" data-tohot="${selId}">핫바로 이동</button>`;
+      else acts += `<button type="button" class="bsb-btn" data-putbag="${player.hotbar.indexOf(selId)}">핫바에서 빼기</button>`;
+      acts += `<button type="button" class="bsb-btn ghost" data-hold="${selId}">${player.heldItem === selId ? '내려놓기' : '손에 들기'}</button>`;
+    }
+    if (selId === STARTER_ROCK) acts += `<span class="bsb-fix">🔒 시작 도구 · 영구 1개 고정</span>`;
+    html += `<div class="bag-selbar on" data-selid="${selId}"><span class="bsb-ico">${it.icon}</span><div class="bsb-info"><b>${it.name} ×${n}</b><span>${it.use || ''}</span></div><div class="bsb-acts">${acts}</div></div>`;
+  } else {
+    html += `<div class="bag-selbar"><span class="bsb-hint">👆 가방 칸을 탭하면 이름·설명과 행동 버튼(핫바로 이동 · 핫바에서 빼기 · 장착 · 사용)이 여기 표시돼!</span></div>`;
+  }
+  const keepScroll = dom.bagList.scrollTop;
   dom.bagList.innerHTML = html;
-  dom.bagList.querySelectorAll('button[data-equip]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); equipSlotItem(b.dataset.equip); }));
-  dom.bagList.querySelectorAll('button[data-unequip]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); unequipSlot(b.dataset.unequip); }));
-  dom.bagList.querySelectorAll('button[data-use]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); useItem(b.dataset.use); }));
-  dom.bagList.querySelectorAll('button[data-hold]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); equipItem(b.dataset.hold); renderCraft(); }));
-  dom.bagList.querySelectorAll('button[data-tohot]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); takeFromBagToHotbar(b.dataset.tohot); }));
-  dom.bagList.querySelectorAll('button[data-putbag]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); putHotbarInBag(+b.dataset.putbag); }));
+  dom.bagList.scrollTop = keepScroll;
+  // 칸 탭 → 선택 강조(다시 탭하면 해제)
+  dom.bagList.querySelectorAll('.bag-cell[data-bagsel]').forEach((b) => b.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    const id = b.dataset.bagsel;
+    app.bagSel = app.bagSel === id ? null : id;
+    sfx.click();
+    renderBag();
+  }));
+  // 장비 칸 탭 → 장착 중이면 해제 / 빈 칸이면 선택한 아이템 장착 / 바지는 준비 중 안내
+  dom.bagList.querySelectorAll('.bag-eq-slot[data-eqslot]').forEach((b) => b.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    const slot = b.dataset.eqslot;
+    if (slot === 'legs') { toast('👖 바지 칸은 아직 준비 중이야! 투구·갑옷·부츠·배낭을 써 봐', 2.0); sfx.deny(); return; }
+    if (player.equip[slot]) { unequipSlot(slot); return; }
+    const sel = app.bagSel ? ITEMS[app.bagSel] : null;
+    if (sel && ((slot === 'pack' && sel.pack) || sel.slot === slot)) { equipSlotItem(app.bagSel); return; }
+    toast('🎒 장비를 장착하려면 가방 칸에서 아이템을 먼저 탭해 선택해 줘', 1.8); sfx.deny();
+  }));
+  // 선택 아이템 바의 원터치 액션 버튼
+  dom.bagList.querySelectorAll('.bag-selbar button[data-equip]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); equipSlotItem(b.dataset.equip); }));
+  dom.bagList.querySelectorAll('.bag-selbar button[data-use]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); useItem(b.dataset.use); }));
+  dom.bagList.querySelectorAll('.bag-selbar button[data-hold]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); equipItem(b.dataset.hold); renderCraft(); }));
+  dom.bagList.querySelectorAll('.bag-selbar button[data-tohot]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); takeFromBagToHotbar(b.dataset.tohot); }));
+  dom.bagList.querySelectorAll('.bag-selbar button[data-putbag]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); putHotbarInBag(+b.dataset.putbag); }));
 }
 /* ── 20261226b: 🧬 인큐베이터 — 혈청 채취 → 알+혈청 배양(60초) → 알 수령 → 바닥 설치(30분) → 부화 ─────────
    흐름: 🔨 빈 주사기 제작 → 💉 들고 자연(야생) 공룡 탭(빈 주사기 1개 → 혈청 주사기 1개)
@@ -1422,21 +1493,22 @@ function extractSerum(e) {
 // 핫바 ↔ 가방 (20261225a: 오른쪽 위 🎒 버튼 → 가방 창에서 핫바로 꺼내기 / 가방에 넣기)
 // 20261226a: 새로 얻은(0→1) 들 수 있는 아이템을 핫바 빈 자리(최대 7칸)에 자동으로 올린다
 function hotbarAutoAdd(id) {
-  if (!id || !ITEMS[id] || !isHeldKind(id)) return false;
+  if (!id || id === STARTER_ROCK || !ITEMS[id] || !isHeldKind(id)) return false;
   if (player.hotbar.includes(id)) return false;
   if (player.hotbar.length >= HOTBAR_MAX) return false;
   player.hotbar.push(id);
   renderHotbar();
   return true;
 }
-// 저장된 핫바 정리 — 유효한 아이템만 최대 7칸, 중복·빈 칸 제거. 항목이 없던 옛 저장은 시작 핫바(돌 1개)
+// 저장된 핫바 정리 — 유효한 아이템만 최대 7칸, 중복·빈 칸 제거. 1번 칸은 🪨 바위(시작 기본 도구) 고정
 function sanitizeHotbar(arr) {
-  if (!Array.isArray(arr)) return [...INITIAL_HOTBAR];
-  const out = [];
-  for (const id of arr) {
-    if (!id || !ITEMS[id] || !isHeldKind(id) || out.includes(id)) continue;
-    out.push(id);
-    if (out.length >= HOTBAR_MAX) break;
+  const out = [STARTER_ROCK];
+  if (Array.isArray(arr)) {
+    for (const id of arr) {
+      if (!id || id === STARTER_ROCK || !ITEMS[id] || !isHeldKind(id) || out.includes(id)) continue;
+      out.push(id);
+      if (out.length >= HOTBAR_MAX) break;
+    }
   }
   return out;
 }
@@ -1462,6 +1534,8 @@ function takeFromBagToHotbar(id) {
 function putHotbarInBag(slot) {
   const id = player.hotbar[slot];
   if (!id) return false;
+  // 20261226f: 🪨 바위는 시작 기본 도구 — 가방에 넣거나 버릴 수 없다 (영구 1개 고정 · 항상 핫바 1번 칸)
+  if (id === STARTER_ROCK) { toast('🪨 바위는 시작 기본 도구라 가방에 넣을 수 없어! 항상 핫바 1번 칸에 고정돼 있어', 2.0); sfx.deny(); return false; }
   player.hotbar.splice(slot, 1);
   if (player.heldItem === id && !player.hotbar.includes(id)) { player.heldItem = null; syncHeldItem(); }
   renderHotbar();
@@ -1476,9 +1550,9 @@ function renderHotbar() {
   dom.hotbar.innerHTML = player.hotbar.map((id, i) => {
     const it = id ? ITEMS[id] : null;
     if (!it) return '';
-    const numId = ['meat', 'fish', 'plant', 'wood', 'stone', 'saddle', 'axe'].includes(id) ? ` id="res-${id}"` : '';
+    const numId = ['meat', 'fish', 'plant', 'wood', 'stone', STARTER_ROCK, 'saddle', 'axe'].includes(id) ? ` id="res-${id}"` : '';
     const btnId = id === 'axe' ? ' id="hb-axe"' : '';
-    const cls = 'hb-slot' + (id === 'axe' ? ' tool' : '');
+    const cls = 'hb-slot' + ((id === 'axe' || id === STARTER_ROCK) ? ' tool' : '');
     return `<button type="button" class="${cls}" data-item="${id}" data-slot="${i}"${btnId} title="${it.name}" aria-label="${it.name}" aria-pressed="false"><span class="hb-key" aria-hidden="true">${i + 1}</span><span class="hb-ico">${it.icon}</span><b class="hb-num"${numId}>0</b></button>`;
   }).join('');
   cacheHotbarDom();
@@ -1762,7 +1836,7 @@ function heldWeaponDmg() {
   if (h === 'wood_spear') return 22;
   if (h === 'torch') return 12;
   if (h === 'wood') return 8;
-  if (h === 'stone') return 4;
+  if (h === STARTER_ROCK) return 4; // 20261226f: 🪨 바위(기본 도구)로 대던 타격력 — 돌(전리품)은 재료
   return 14;
 }
 function pressAttack() {
@@ -1772,7 +1846,7 @@ function pressAttack() {
   cooldowns.attack = 0.5;
   explorer.swing();
   const fxx = Math.sin(player.yaw), fzz = Math.cos(player.yaw);
-  const dmg = heldWeaponDmg(), knock = player.heldItem === 'wood' ? 5.4 : player.heldItem === 'stone' ? 1.2 : 2.2;
+  const dmg = heldWeaponDmg(), knock = player.heldItem === 'wood' ? 5.4 : player.heldItem === STARTER_ROCK ? 1.2 : 2.2;
   let hit = false;
   for (const w of wilds) {
     if (w.exhausted) continue;
@@ -3144,7 +3218,7 @@ function pickAt(cx, cy) {
   }
   // 20261226b: 바닥에 설치된 하이브리드 알
   for (const pg of placedEggs) if (Math.hypot(pg.x - player.pos.x, pg.z - player.pos.z) < 60) consider('placedEgg', pg, null, 1.25, 0.95);
-  // 20261226e: 바닥에 설치된 3D 제작대 — 어느 부위를 탭해도 잡히도록 전체 메쉬 레이캐스트 + 후보 판정
+  // 20261226f: 바닥에 설치된 3D 제작대 — 어느 부위를 탭해도 잡히도록 전체 메쉬 레이캐스트 + 후보 판정
   for (const wb of placedWorkbenches) if (Math.hypot(wb.x - player.pos.x, wb.z - player.pos.z) < 60) consider('workbench', wb, null, 1.55, 0.95);
   // 20261226b: 나무(줄기+잎 전체)·바위(모든 블록 클러스터)는 어느 부위를 탭해도 잡히도록
   //   전체 메쉬를 직접 레이캐스트한다 (메쉬마다 userData.harvestNode = node 태그).
@@ -3165,7 +3239,7 @@ function pickAt(cx, cy) {
       }
     }
   }
-  // 20261226e: 설치된 제작대 전체 메쉬 레이캐스트(아무 부위나 탭 판정)
+  // 20261226f: 설치된 제작대 전체 메쉬 레이캐스트(아무 부위나 탭 판정)
   let wbHit = null;
   {
     const nearWbGroups = [];
@@ -3238,7 +3312,8 @@ function isFoodItem(id) { return dietOfHeld(id) !== undefined; }
 function heldMelee(e, held) {
   const dist = Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z) - e.radius;
   if (dist > 5.5) { toast('조금 더 가까이 다가가 주세요!', 1.6); sfx.deny(); return true; }
-  if (held === 'stone') { toast('🪨 돌은 나무·바위 캐는 용도야! 공룡 약화는 🪓 돌도끼·🔱 나무 창을 만들어 봐', 2.2); sfx.deny(); return true; }
+  if (held === STARTER_ROCK) { toast('🪨 바위는 나무·바위 캐는 기본 도구야! 공룡 약화는 🪓 돌도끼·🔱 나무 창을 만들어 봐', 2.2); sfx.deny(); return true; }
+  if (held === 'stone') { toast('🪨 돌은 제작 재료야! 공룡 약화는 🪓 돌도끼·🔱 나무 창을 만들어 봐', 2.2); sfx.deny(); return true; }
   player.yaw = yawTo(player.pos.x, player.pos.z, e.pos.x, e.pos.z);
   if (held === 'wood') {
     if (e.tamed) { toast('🪵 목재는 야생 공룡을 밀쳐내는 도구야! 동료에게는 조심해', 1.8); return true; }
@@ -3333,7 +3408,7 @@ function onTapTarget(hit) {
     return true;
   }
   if (hit.kind === 'workbench') {
-    // 20261226e: 설치된 3D 제작대를 탭하면 제작대 모드로 🔨 제작 패널이 열림 (모든 고급 레시피 해금)
+    // 20261226f: 설치된 3D 제작대를 탭하면 제작대 모드로 🔨 제작 패널이 열림 (모든 고급 레시피 해금)
     const wb = hit.wb;
     if (!wb) return true;
     const d = Math.hypot(wb.x - player.pos.x, wb.z - player.pos.z);
@@ -3659,7 +3734,7 @@ function serializeWorld() {
     // 20261226b: 인큐베이터 배양 슬롯(실시간 readyAt) · 바닥 설치 알(30분 hatchAt) · 부화한 하이브리드(유아기 adultAt/성체)
     incubating: player.incubating ? { ...player.incubating } : null,
     placedEggs: placedEggs.map((pg) => ({ egg: pg.egg, hybrid: pg.hybrid, x: pg.x, z: pg.z, placedAt: pg.placedAt, hatchAt: pg.hatchAt })),
-    // 20261226e: 바닥에 설치한 3D 제작대 (멀티로만 들어온 원격 제작대는 내 월드 저장에 넣지 않는다)
+    // 20261226f: 바닥에 설치한 3D 제작대 (멀티로만 들어온 원격 제작대는 내 월드 저장에 넣지 않는다)
     placedWorkbenches: placedWorkbenches.filter((wb) => !wb.remote).map((wb) => ({ x: wb.x, z: wb.z, rot: wb.mesh ? wb.mesh.rotation.y : 0, at: wb.at })),
     hybridWilds: wilds.filter((w) => w.hatched && !w.tamed).map((w) => ({
       id: w.sp.id, x: w.pos.x, z: w.pos.z, yaw: w.yaw, hp: Math.max(1, Math.round(w.hp)), maxHp: w.maxHp || eMaxHp(w),
@@ -3737,7 +3812,9 @@ function loadWorld(saved = null) {
     player.hp = clamp(isFinite(p.hp) ? p.hp : player.maxHp, 1, player.maxHp);
     player.inv = { ...START_INV };
     // 20261226c: ITEMS에 없는 옛 아이템(예: 제거된 serum_indo)은 불러오지 않는다
-    if (p.inv) for (const k of Object.keys(p.inv)) { if (!ITEMS[k] || !isFinite(p.inv[k])) continue; player.inv[k] = Math.max(0, Math.round(p.inv[k])); }
+    // 20261226f: 시작 기본 바위는 옛 세이브에 없어도 1개로 보정하고, 2개 이상으로 저장돼 있으면 1로 클램프한다
+    if (p.inv) for (const k of Object.keys(p.inv)) { if (k === STARTER_ROCK || !ITEMS[k] || !isFinite(p.inv[k])) continue; player.inv[k] = Math.max(0, Math.round(p.inv[k])); }
+    player.inv[STARTER_ROCK] = 1;
     player.equip = { helm: null, chest: null, boots: null, pack: null };
     // 20261226b: serializeWorld()는 player.equip에 저장한다 — d.equip을 읽던 버그 수정 (옛 저장 호환을 위해 d.equip도 보조로 읽음)
     const eqSaved = p.equip || d.equip;
@@ -3818,7 +3895,7 @@ function loadWorld(saved = null) {
         addPlacedEgg(sv.egg, sv.x, sv.z, { placedAt: sv.placedAt, hatchAt: sv.hatchAt });
       }
     }
-    // 20261226e: 바닥 설치 제작대 복원 — 옛 세이브에 placedWorkbenches가 없어도 에러 없이 []로 처리
+    // 20261226f: 바닥 설치 제작대 복원 — 옛 세이브에 placedWorkbenches가 없어도 에러 없이 []로 처리
     clearPlacedWorkbenches();
     if (Array.isArray(d.placedWorkbenches)) {
       for (const sv of d.placedWorkbenches) {
@@ -4173,7 +4250,7 @@ function bindUI() {
       if (hit) { app.camFollowPause = Math.max(app.camFollowPause, 1.2); onTapTarget(hit); }
       // 20261226b: 하이브리드 알을 손에 들고 빈 땅을 탭하면 그 자리에 설치
       else if (player.heldItem && PLACED_EGG_META[player.heldItem]) tryPlaceHeldEggAt(ev.clientX, ev.clientY);
-      // 20261226e: 🔨 제작대를 손에 들고 빈 땅을 탭하면 플레이어 앞에 설치
+      // 20261226f: 🔨 제작대를 손에 들고 빈 땅을 탭하면 플레이어 앞에 설치
       else if (player.heldItem === 'workbench') tryPlaceHeldWorkbenchAt(ev.clientX, ev.clientY);
     }
   };
@@ -4512,7 +4589,7 @@ function onNetEvent(from, m, peer) {
     spawnFloat(m.x, y + 2.2, m.z, '💥', 'tame');
     if (app.screen === 'play') toast(`🎉 ${nm} 님의 알이 부화했어!`, 2.2);
   } else if (m.t === 'workbench_placed' && fxOk) {
-    // 20261226e: 같은 방 친구가 설치한 3D 제작대를 내 화면에도 표시 + 토스트
+    // 20261226f: 같은 방 친구가 설치한 3D 제작대를 내 화면에도 표시 + 토스트
     if (!placedWorkbenches.some((w) => Math.hypot(w.x - m.x, w.z - m.z) < 0.5)) addPlacedWorkbench(m.x, m.z, { by: nm, remote: true });
     const y = heightAt(m.x, m.z);
     spawnRing(m.x, y + 0.3, m.z, 0xffd27a, 4.2, 0.7);
@@ -4790,7 +4867,7 @@ const debug = {
   feedEntity, openInteract, closeInteract, pickAt, boardBoat, leaveBoat, callBoat, get boat() { return boat; },
   nodes, hitNode, craftItem, openCraft, closeCraft, collectPickup, onTapTarget, attackTarget,
   startIncubation, collectIncubatedEgg, placeHeldEggAt, tryPlaceHeldEggAt, groundPointFromScreen, updatePlacedEggs, updateBabyHybrids, hatchPlacedEgg, clearPlacedEggs, spawnBabyHybrid, growHybridAdult, hasIncubator, renderIncubator, renderCraft, updateIncubatorTick, invCount, HYBRID_IDS, HYBRID_INCUBATE, PLACED_EGG_META, SERUM_EXTRACT, ITEMS, RECIPES,
-  // 20261226e: 🔨 설치형 제작대 디버그·셀프테스트 API
+  // 20261226f: 🔨 설치형 제작대 디버그·셀프테스트 API
   addPlacedWorkbench, clearPlacedWorkbenches, placeHeldWorkbenchAt, tryPlaceHeldWorkbenchAt, workbenchNearest, workbenchSpotFree, benchState, benchUnlocked,
   BENCH_LOCK_MSG, WORKBENCH_RANGE, WORKBENCH_TAP_REACH, WORKBENCH_COLL_R, PLACE_BENCH_DIST,
   get placedWorkbenches() { return placedWorkbenches; }, get craftBenchId() { return app.craftBenchId; },
@@ -4867,7 +4944,7 @@ window.__dino = {
       if (!app.ready) { await new Promise((r) => { const iv = setInterval(() => { if (app.ready) { clearInterval(iv); r(); } }, 50); }); }
       if (app.screen !== 'play') debug.start();
       debug.setManual(true);
-      // 20261226e: 고급 레시피(제작대 필요) 검증용 — 플레이어 앞 빈 지면에 제작대 하나를 설치한다 (테스트 내부 전용)
+      // 20261226f: 고급 레시피(제작대 필요) 검증용 — 플레이어 앞 빈 지면에 제작대 하나를 설치한다 (테스트 내부 전용)
       const benchNearForTest = () => {
         for (const dist of [PLACE_BENCH_DIST, 3.0]) {
           for (let k = 0; k < 20; k++) {
@@ -4897,7 +4974,8 @@ window.__dino = {
           && rowBtns <= 1 && !!document.getElementById('ride-bar') && !!document.getElementById('btn-craft') && !!dom.craftPanel,
           `actionsBtns=${rowBtns} rideBar=${!!dom.rideBar} craftBtn=${!!dom.btnCraft} craftPanel=${!!dom.craftPanel}`);
       }
-      // 0a-2) 20261226a: 새 게임 시작 직후 핫바에는 🪨 돌 1개 슬롯만 깔끔하게 (0개 아이템 아이콘 없음) + 새 아이템 자동 추가
+      // 0a-2) 20261226a: 새 게임 시작 직후 핫바에는 🪨 바위 1개 슬롯만 깔끔하게 (0개 아이템 아이콘 없음) + 새 아이템 자동 추가
+      //       20261226f: 시작 기본 도구는 🪨 바위(starter_rock) 1개 — 돌(stone)은 전리품 제작 재료라 0개로 시작한다
       {
         debug.newWorld();
         tick(1 / 60, true);
@@ -4907,54 +4985,93 @@ window.__dino = {
         const s0 = slots[0];
         const num0 = s0 ? s0.querySelector('.hb-num').textContent : '-';
         const ico0 = s0 ? s0.querySelector('.hb-ico').textContent : '-';
-        const hotbarArrOk = Array.isArray(player.hotbar) && player.hotbar.length === 1 && player.hotbar[0] === 'stone';
-        const domOk = slots.length === 1 && items[0] === 'stone' && ico0 === '🪨' && num0 === '1' && !s0.classList.contains('zero');
-        const invOk = player.inv.stone === 1 && !player.inv.meat && !player.inv.fish && !player.inv.plant && !player.inv.wood && START_INV.stone === 1
-          && START_INV.meat === 0 && START_INV.fish === 0 && START_INV.plant === 0 && START_INV.wood === 0;
-        chk('start-hotbar-only-stone', hotbarArrOk && domOk && invOk,
+        const hotbarArrOk = Array.isArray(player.hotbar) && player.hotbar.length === 1 && player.hotbar[0] === 'starter_rock';
+        const domOk = slots.length === 1 && items[0] === 'starter_rock' && ico0 === '🪨' && num0 === '1' && !s0.classList.contains('zero')
+          && s0.getAttribute('aria-label') === '바위' && s0.getAttribute('title') === '바위' && s0.classList.contains('tool');
+        const invOk = player.inv.starter_rock === 1 && (player.inv.stone || 0) === 0 && !player.inv.meat && !player.inv.fish && !player.inv.plant && !player.inv.wood
+          && START_INV.starter_rock === 1 && !START_INV.stone && START_INV.meat === 0 && START_INV.fish === 0 && START_INV.plant === 0 && START_INV.wood === 0;
+        chk('start-hotbar-only-rock', hotbarArrOk && domOk && invOk,
           `hotbar=${JSON.stringify(player.hotbar)} slots=[${items.join(',')}] ico=${ico0} num=${num0} inv=${JSON.stringify(player.inv)}`);
         // 처음 얻는 아이템은 빈 자리(최대 7칸)에 자동으로 올라가고, 이미 올라간 아이템은 중복 추가하지 않는다. 7칸이 다 차면 자동 추가는 멈춘다
         const invKeepA = { ...player.inv }, hbKeepA = [...player.hotbar];
         const autoPlant = addInv('plant', 1);
         const plantSlot = dom.hotbar && dom.hotbar.querySelector('.hb-slot[data-item="plant"]');
-        const autoOk = autoPlant && player.hotbar.join() === 'stone,plant' && !!plantSlot && plantSlot.querySelector('.hb-num').textContent === '1';
-        addInv('stone', 1);
-        const noDupOk = player.hotbar.filter((x) => x === 'stone').length === 1 && player.hotbar.length === 2;
-        player.hotbar = ['stone', 'wood', 'hide', 'fiber', 'flint', 'iron', 'crystal'];
+        const autoOk = autoPlant && player.hotbar.join() === 'starter_rock,plant' && !!plantSlot && plantSlot.querySelector('.hb-num').textContent === '1';
+        addInv('plant', 1);
+        const noDupOk = player.hotbar.filter((x) => x === 'plant').length === 1 && player.hotbar.length === 2;
+        addInv('stone', 1); // 전리품 돌(stone)은 처음 얻으면 핫바 빈 자리에 자동으로 올라간다
+        const lootSlot = dom.hotbar && dom.hotbar.querySelector('.hb-slot[data-item="stone"]');
+        const lootAutoOk = !!lootSlot && lootSlot.querySelector('.hb-num').textContent === '1' && player.hotbar.join() === 'starter_rock,plant,stone';
+        player.hotbar = ['starter_rock', 'wood', 'hide', 'fiber', 'flint', 'iron', 'crystal'];
         addInv('bone', 1);
         const fullStop = player.hotbar.length === 7 && !player.hotbar.includes('bone') && player.inv.bone === 1;
         player.inv = invKeepA; player.hotbar = hbKeepA; renderHotbar();
-        chk('hotbar-auto-add', autoOk && noDupOk && fullStop, `autoPlant=${autoOk} noDup=${noDupOk} fullStop=${fullStop} hotbar=${player.hotbar.join(',')}`);
+        chk('hotbar-auto-add', autoOk && noDupOk && lootAutoOk && fullStop, `autoPlant=${autoOk} noDup=${noDupOk} lootAuto=${lootAutoOk} fullStop=${fullStop} hotbar=${player.hotbar.join(',')}`);
       }
       {
-        // 소지 자원·도구는 상단 칩이 아니라 화면 맨 아래 가운데 핫바에 있어야 한다
+        // 소지 자원·도구는 상단 칩이 아니라 화면 맨 아래 가운데 핫바에 있어야 한다 (20261226f: 🎒 가방 버튼은 #hotbar-wrap의 첫 자식으로 핫바 바로 왼쪽)
         const hb = document.getElementById('hotbar');
+        const wrap = document.getElementById('hotbar-wrap');
         const tl = document.getElementById('top-left');
         const slots = hb ? [...hb.querySelectorAll('.hb-slot:not(.hidden)')] : [];
         const r = hb ? hb.getBoundingClientRect() : { left: 0, right: 0, top: 0, bottom: 0 };
+        const wr = wrap ? wrap.getBoundingClientRect() : r;
         const rj = document.getElementById('joy-base').getBoundingClientRect();
         const rs = document.getElementById('btn-sprint').getBoundingClientRect();
         const ov = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
         const inTopLeft = !!(tl && hb && tl.contains(hb));
-        const centered = Math.abs((r.left + r.right) / 2 - innerWidth / 2) < 8;
+        const centered = Math.abs((wr.left + wr.right) / 2 - innerWidth / 2) < 8;
         const atBottom = r.bottom <= innerHeight + 0.5 && r.bottom > innerHeight - 70 && r.top > innerHeight * 0.72;
-        chk('hotbar-bottom', !!hb && slots.length >= 1 && !inTopLeft && centered && atBottom && !ov(r, rj) && !ov(r, rs) && !document.getElementById('res-chip'),
-          `slots=${slots.length} center=${centered} bottom=${atBottom} joyOv=${ov(r, rj)} sprOv=${ov(r, rs)} rect=${r.left | 0},${r.top | 0},${r.right | 0},${r.bottom | 0} vp=${innerWidth}x${innerHeight}`);
+        chk('hotbar-bottom', !!hb && !!wrap && slots.length >= 1 && !inTopLeft && centered && atBottom && !ov(wr, rj) && !ov(wr, rs) && !document.getElementById('res-chip'),
+          `slots=${slots.length} center=${centered} bottom=${atBottom} joyOv=${ov(wr, rj)} sprOv=${ov(wr, rs)} wrap=${wr.left | 0},${wr.top | 0},${wr.right | 0},${wr.bottom | 0} rect=${r.left | 0},${r.top | 0},${r.right | 0},${r.bottom | 0} vp=${innerWidth}x${innerHeight}`);
+      }
+      // 0b-2) 20261226f: 🎒 인벤토리(가방) 버튼을 상단 #top-right에서 하단 핫바 바로 왼쪽(앞)으로 이동 —
+      //        같은 flex 컨테이너의 첫 자식 · #hotbar 바로 앞 · 탭하면 가방 열림/재탭 닫힘 · 조이스틱·달리기와 겹침 없음
+      {
+        const hb = document.getElementById('hotbar');
+        const wrap = document.getElementById('hotbar-wrap');
+        const btn = document.getElementById('btn-bag');
+        const tr = document.getElementById('top-right');
+        const firstSlot = hb ? hb.querySelector('.hb-slot') : null;
+        const rb = btn ? btn.getBoundingClientRect() : null;
+        const rh = hb ? hb.getBoundingClientRect() : null;
+        const rw = wrap ? wrap.getBoundingClientRect() : null;
+        const rs0 = firstSlot ? firstSlot.getBoundingClientRect() : null;
+        const rj = document.getElementById('joy-base').getBoundingClientRect();
+        const rspr = document.getElementById('btn-sprint').getBoundingClientRect();
+        const ov = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+        const inWrap = !!btn && !!wrap && btn.parentElement === wrap && wrap.firstElementChild === btn && getComputedStyle(wrap).display === 'flex';
+        const outOfTop = !!tr && !tr.contains(btn) && !document.querySelector('#top-right #btn-bag');
+        const leftOf = !!rb && !!rh && rb.right <= rh.left + 2 && Math.abs((rb.top + rb.bottom) / 2 - (rh.top + rh.bottom) / 2) <= 4;
+        const sameSize = !!rb && !!rs0 && Math.abs(rb.width - rs0.width) <= 2 && Math.abs(rb.height - rs0.height) <= 2;
+        const noOverlap = !!rb && !!rh && !!rw && !ov(rb, rh) && !ov(rw, rj) && !ov(rw, rspr) && rb.left >= -0.5 && rw.right <= innerWidth + 0.5 && rw.left >= -0.5;
+        const keepHeldB = player.heldItem, keepCraftB = { ...app.craft };
+        closeCraft();
+        if (btn) btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true })); // bindTap은 pointerdown에서 열린다
+        const openedOk = app.craftOpen === true && app.craftTab === 'bag' && !dom.craftPanel.classList.contains('hidden') && !dom.bagList.classList.contains('hidden')
+          && !!dom.bagList.querySelector('.bag-grid') && !!dom.bagList.querySelector('.bag-equip');
+        if (btn) btn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true }));
+        if (btn) btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+        const closed = app.craftOpen === false && dom.craftPanel.classList.contains('hidden');
+        closeCraft();
+        player.heldItem = keepHeldB; app.craft = keepCraftB; updateInvHUD(); syncHeldItem();
+        chk('bag-btn-left-of-hotbar', inWrap && outOfTop && leftOf && sameSize && noOverlap && openedOk && closed,
+          `inWrap=${inWrap} outTopRight=${outOfTop} leftOf=${leftOf} sameSize=${sameSize}(${rb ? rb.width | 0 : '-'}x${rb ? rb.height | 0 : '-'} vs ${rs0 ? rs0.width | 0 : '-'}x${rs0 ? rs0.height | 0 : '-'}) noOverlap=${noOverlap} opened=${openedOk} closed=${closed} bag=${rb ? `${rb.left | 0},${rb.top | 0},${rb.right | 0},${rb.bottom | 0}` : 'none'} hotbar=${rh ? `${rh.left | 0},${rh.top | 0},${rh.right | 0},${rh.bottom | 0}` : 'none'} wrap=${rw ? `${rw.left | 0},${rw.top | 0},${rw.width | 0}x${rw.height | 0}` : 'none'} vp=${innerWidth}x${innerHeight}`);
       }
       // 0c) 20261218b: 핫바 슬롯 탭 → 선택 강조 + 오른손에 3D 아이템 들기, 재탭 → 해제, 0개 슬롯 → 가벼운 토스트
       {
         const hb = document.getElementById('hotbar');
         const keepInv = { ...player.inv }, keepCraft = { ...app.craft }, keepHeld = player.heldItem, keepHotbar = [...player.hotbar];
-        // 20261226a: 시작 핫바는 돌 1개뿐 → 여러 슬롯 들기/내려놓기 검증 동안만 3칸으로 구성
-        player.inv.stone = Math.max(1, player.inv.stone || 0);
+        // 20261226f: 시작 핫바는 🪨 바위 1개뿐 → 여러 슬롯 들기/내려놓기 검증 동안만 3칸으로 구성
+        player.inv.starter_rock = 1;
         player.inv.meat = Math.max(1, player.inv.meat || 0);
         player.inv.wood = 0;
-        player.hotbar = ['stone', 'meat', 'wood'];
+        player.hotbar = ['starter_rock', 'meat', 'wood'];
         app.craft = { ...app.craft };
         player.heldItem = null;
         renderHotbar();
         updateInvHUD();
-        const stoneSlot = hb.querySelector('.hb-slot[data-item="stone"]');
+        const rockSlot = hb.querySelector('.hb-slot[data-item="starter_rock"]');
         const meatSlot = hb.querySelector('.hb-slot[data-item="meat"]');
         const woodSlot = hb.querySelector('.hb-slot[data-item="wood"]');
         const heldMesh = (k) => {
@@ -4962,14 +5079,14 @@ window.__dino = {
           return !!(m && m.visible && m.children.length > 0);
         };
         const handAttached = !!(explorer && explorer.heldGroup && explorer.armR && explorer.armR.el && explorer.heldGroup.parent === explorer.armR.el);
-        if (stoneSlot) stoneSlot.click();
-        const eqStone = !!stoneSlot && player.heldItem === 'stone' && stoneSlot.classList.contains('active')
-          && stoneSlot.getAttribute('aria-pressed') === 'true' && explorer.heldGroup.visible && explorer.heldKind === 'stone'
-          && heldMesh('stone') && handAttached && explorer.visibleHeldItems().join() === 'stone';
+        if (rockSlot) rockSlot.click();
+        const eqRock = !!rockSlot && player.heldItem === 'starter_rock' && rockSlot.classList.contains('active')
+          && rockSlot.getAttribute('aria-pressed') === 'true' && explorer.heldGroup.visible && explorer.heldKind === 'starter_rock'
+          && heldMesh('starter_rock') && handAttached && explorer.visibleHeldItems().join() === 'starter_rock';
         if (meatSlot) meatSlot.click();
         const swapMeat = !!meatSlot && player.heldItem === 'meat' && meatSlot.classList.contains('active')
-          && !stoneSlot.classList.contains('active') && stoneSlot.getAttribute('aria-pressed') === 'false'
-          && explorer.heldKind === 'meat' && explorer.heldGroup.visible && heldMesh('meat') && !heldMesh('stone')
+          && !rockSlot.classList.contains('active') && rockSlot.getAttribute('aria-pressed') === 'false'
+          && explorer.heldKind === 'meat' && explorer.heldGroup.visible && heldMesh('meat') && !heldMesh('starter_rock')
           && explorer.visibleHeldItems().join() === 'meat';
         if (meatSlot) meatSlot.click();
         const release = !!meatSlot && player.heldItem === null && !meatSlot.classList.contains('active')
@@ -4981,8 +5098,8 @@ window.__dino = {
         player.inv = { ...keepInv }; app.craft = { ...keepCraft }; player.heldItem = keepHeld;
         player.hotbar = keepHotbar; renderHotbar();
         updateInvHUD();
-        chk('hotbar-equip-3d', eqStone && swapMeat && release && emptyToast && handAttached,
-          `stone=${eqStone} swapMeat=${swapMeat} release=${release} emptyToast=${emptyToast} attached=${handAttached} toast=${dom.toast.textContent}`);
+        chk('hotbar-equip-3d', eqRock && swapMeat && release && emptyToast && handAttached,
+          `rock=${eqRock} swapMeat=${swapMeat} release=${release} emptyToast=${emptyToast} attached=${handAttached} toast=${dom.toast.textContent}`);
       }
       // 0d) 20261218c: 아무것도 안 들면 완전 빈손 — 기본 창 없음, 손에 아무 소품도 보이지 않고 팔은 자연스럽게 내려옴
       {
@@ -5002,11 +5119,11 @@ window.__dino = {
         const emptyRiding = ex.handEmpty() && strayGroups() === 0 && ex.visibleHeldItems().length === 0;
         ex.setRiding(false);
         // 아이템을 고르면 그때만 해당 소품 하나가 보이고, 다시 내려놓으면 빈손
-        player.inv.stone = Math.max(1, player.inv.stone || 0); updateInvHUD();
-        const slot = dom.hotbar && dom.hotbar.querySelector('.hb-slot[data-item="stone"]');
+        player.inv.starter_rock = 1; updateInvHUD();
+        const slot = dom.hotbar && dom.hotbar.querySelector('.hb-slot[data-item="starter_rock"]');
         if (slot) slot.click();
         tick(1 / 60, true);
-        const oneHeld = player.heldItem === 'stone' && ex.visibleHeldItems().join() === 'stone' && strayGroups() === 0;
+        const oneHeld = player.heldItem === 'starter_rock' && ex.visibleHeldItems().join() === 'starter_rock' && strayGroups() === 0;
         if (slot) slot.click();
         tick(1 / 60, true);
         const emptyAgain = player.heldItem === null && ex.handEmpty() && ex.visibleHeldItems().length === 0 && strayGroups() === 0;
@@ -5103,8 +5220,8 @@ window.__dino = {
         const st0 = player.inv.stone;
         if (st) { debug.teleport(st.x, st.z, 0); tick(1 / 60, true); }
         chk('stone-pickup', !!st && player.inv.stone > st0, `stone ${st0}→${player.inv.stone} (${st ? 'found' : 'none'})`);
-        // 나무 부수기 — 사거리 안에서 hitNode 반복 (20261226a: 맨손으로는 캘 수 없어 돌을 들고 캔다)
-        player.heldItem = 'stone'; syncHeldItem();
+        // 나무 부수기 — 사거리 안에서 hitNode 반복 (20261226a: 맨손으로는 캘 수 없어 도구를 들고 캔다 · 20261226f: 🪨 바위(starter_rock)가 기본 채집 도구)
+        player.heldItem = 'starter_rock'; syncHeldItem();
         const tree = nodes.find((n) => n.kind === 'tree' && n.alive);
         let brokeTree = false, wood0 = player.inv.wood, hits = 0;
         if (tree) {
@@ -5122,11 +5239,11 @@ window.__dino = {
           brokeRock = !rock.alive;
         }
         chk('rock-breakable', !!rock && brokeRock && player.inv.stone > stone0, `stone ${stone0}→${player.inv.stone}`);
-        // 20261226a: 맨손으로는 나무·바위를 캐지 못한다 (0 대미지 · 안내 토스트 · 연속 탭 쿨다운) — 돌을 들면 정상 채집
+        // 20261226a: 맨손으로는 나무·바위를 캐지 못한다 (0 대미지 · 안내 토스트 · 연속 탭 쿨다운) — 🪨 바위를 들면 정상 채집
         {
           const hn = nodes.find((n) => n.alive && n.kind === 'tree' && n.starter) || nodes.find((n) => n.alive && n.kind === 'tree');
           const keepHeldH = player.heldItem;
-          let emptyBlocked = false, toastOk = false, coolOk = false, stoneWorks = false, info = 'no-node';
+          let emptyBlocked = false, toastOk = false, coolOk = false, rockWorks = false, info = 'no-node';
           if (hn) {
             debug.teleport(hn.x + 1.5, hn.z + 1.5, 0);
             tick(1 / 30, true);
@@ -5137,30 +5254,30 @@ window.__dino = {
             const msg = dom.toast.textContent;
             const denyAt = app.nodeDenyT;
             emptyBlocked = retEmpty === false && hn.hp === hp0 && hn.alive === true && nodeDamage() === 0;
-            toastOk = /맨손으로는 못 캐!/.test(msg) && /돌이나 도끼를 들고 탭해 줘/.test(msg);
+            toastOk = /맨손으로는 못 캐!/.test(msg) && /바위나 .*돌도끼를 들고 탭해 줘/.test(msg);
             // 연속 탭: 쿨다운 동안 토스트·쿨다운 시각이 갱신되지 않고 대미지도 0 유지
             hitNode(hn); hitNode(hn);
             coolOk = app.nodeDenyT === denyAt && hn.hp === hp0;
-            // 🪨 돌을 들면 같은 노드가 정상적으로 깎인다
-            player.heldItem = 'stone'; syncHeldItem();
-            const dmgStone = nodeDamage();
-            const retStone = hitNode(hn);
-            stoneWorks = retStone === true && dmgStone > 0 && hn.hp === Math.max(0, hp0 - dmgStone);
-            info = `emptyRet=${retEmpty} hp ${hp0}→${hn.hp} denyAt=${denyAt.toFixed(2)} toast=${msg} cool=${coolOk} stoneDmg=${dmgStone} retStone=${retStone}`;
+            // 🪨 바위(starter_rock)를 들면 같은 노드가 정상적으로 깎인다
+            player.heldItem = 'starter_rock'; syncHeldItem();
+            const dmgRock = nodeDamage();
+            const retRock = hitNode(hn);
+            rockWorks = retRock === true && dmgRock > 0 && hn.hp === Math.max(0, hp0 - dmgRock);
+            info = `emptyRet=${retEmpty} hp ${hp0}→${hn.hp} denyAt=${denyAt.toFixed(2)} toast=${msg} cool=${coolOk} rockDmg=${dmgRock} retRock=${retRock}`;
             if (!hn.alive) { hn.alive = true; hn.hp = hn.maxHp; hn.respawnT = 0; hn.shakeT = 0; hn.group.visible = true; hn.group.rotation.z = 0; }
           }
           player.heldItem = keepHeldH; syncHeldItem();
-          chk('empty-hand-no-harvest', !!hn && emptyBlocked && toastOk && coolOk && stoneWorks, info);
+          chk('empty-hand-no-harvest', !!hn && emptyBlocked && toastOk && coolOk && rockWorks, info);
         }
-        // 제작 재료를 채우고 안장 제작 (20261226e: 안장은 제작대 필요 레시피 — 설치된 제작대 근처에서만)
+        // 제작 재료를 채우고 안장 제작 (20261226f: 안장은 제작대 필요 레시피 — 설치된 제작대 근처에서만)
         player.inv.wood = Math.max(player.inv.wood, 6);
         player.inv.stone = Math.max(player.inv.stone, 6);
         player.inv.plant = Math.max(player.inv.plant, 6);
         if (!benchUnlocked()) benchNearForTest();
         const w0 = player.inv.wood, s0 = player.inv.stone, saddle0 = app.craft.saddle;
         const made = craftItem('saddle');
-        chk('craft-saddle', made && app.craft.saddle === saddle0 + 1 && player.inv.wood === w0 - 3 && player.inv.stone === s0 - 2,
-          `saddle=${app.craft.saddle} wood ${w0}→${player.inv.wood} stone ${s0}→${player.inv.stone} bench=${benchState().via}`);
+        chk('craft-saddle', made && app.craft.saddle === saddle0 + 1 && player.inv.wood === w0 - 3 && player.inv.stone === s0 - 2 && player.inv.starter_rock === 1,
+          `saddle=${app.craft.saddle} wood ${w0}→${player.inv.wood} stone ${s0}→${player.inv.stone} rock=${player.inv.starter_rock} bench=${benchState().via}`);
         const axeOk = craftItem('axe');
         const keepHeldAxe = player.heldItem; player.heldItem = null; equipItem('axe');
         const axeNodeDmg = nodeDamage();
@@ -5244,13 +5361,14 @@ window.__dino = {
         const armorN = ids.filter((id) => ITEMS[id].cat === 'armor').length;
         const packN = ids.filter((id) => ITEMS[id].cat === 'pack').length;
         chk('items-36-plus', ids.length >= 36 && cats.size === 6 && armorN >= 6 && packN >= 3, `items=${ids.length} cats=${[...cats].join(',')} armor=${armorN} pack=${packN}`);
-        // 도구별 채집 위력: 맨손 0(못 캠) < 돌 < 돌도끼 < 철도끼
+        // 도구별 채집 위력: 맨손 0(못 캠) < 🪨 바위(starter_rock) < 돌도끼 < 철도끼 · 전리품 돌(stone)은 재료라 0
         player.heldItem = null; const dEmpty = nodeDamage();
+        player.heldItem = 'starter_rock'; const dRock = nodeDamage();
         player.heldItem = 'stone'; const dStone = nodeDamage();
         player.heldItem = 'axe'; const dAxe = nodeDamage();
         player.heldItem = 'iron_axe'; const dIron = nodeDamage();
         player.heldItem = null; syncHeldItem();
-        chk('tool-node-tier', dEmpty === 0 && dEmpty < dStone && dStone < dAxe && dAxe < dIron, `empty=${dEmpty} stone=${dStone} axe=${dAxe} iron=${dIron}`);
+        chk('tool-node-tier', dEmpty === 0 && dStone === 0 && dEmpty < dRock && dRock < dAxe && dAxe < dIron, `empty=${dEmpty} rock=${dRock} stone=${dStone} axe=${dAxe} iron=${dIron}`);
         // 방어구 장착 → 방어력 합산 + 실제 받는 피해 감소 + 배낭 한도 증가
         const saveEquip = { ...player.equip }, saveInv = { ...player.inv };
         player.equip = { helm: null, chest: null, boots: null, pack: null };
@@ -5277,7 +5395,11 @@ window.__dino = {
         const feedRes = feedEntity(comp, 'meat', 'meat');
         const tamedFed = feedRes === true && comp.hp > hpC0 && player.inv.meat === 1;
         const w0 = wilds.find((w) => !w.exhausted);
-        let stoneDmg = 0; if (w0) { const h0 = w0.hp; handleHeldOnDino(w0, 'stone'); stoneDmg = h0 - w0.hp; }
+        let stoneDmg = 0, rockDmg = 0;
+        if (w0) {
+          const h0 = w0.hp; handleHeldOnDino(w0, 'stone'); stoneDmg = h0 - w0.hp; // 돌(재료)은 공룡 타격 불가
+          const h1 = w0.hp; handleHeldOnDino(w0, 'starter_rock'); rockDmg = h1 - w0.hp; // 바위는 채집 도구 — 야생 공룡 약화용 무기도 아니다
+        }
         player.heldItem = null; syncHeldItem();
         closeInteract(); onTapTarget({ kind: 'dino', e: comp }); const emptyPanel = !dom.interact.classList.contains('hidden');
         app.craft.saddle = 1; comp.saddled = false;
@@ -5285,25 +5407,202 @@ window.__dino = {
         const saddleTap = comp.saddled === true && app.craft.saddle === 0 && !!comp.rig.saddle && comp.rig.saddle.visible === true;
         closeInteract(); debug.removeCompanion(comp);
         player.heldItem = null; syncHeldItem();
-        chk('item-use-specific', tamedFed && stoneDmg === 0 && emptyPanel && saddleTap, `feedTamed=${tamedFed} stoneDmg=${stoneDmg} emptyPanel=${emptyPanel} saddleTap=${saddleTap}`);
-        // 가방 ↔ 핫바: 오른쪽 위 🎒 가방 창에서 핫바로 꺼내기 → 다시 가방에 넣기
+        chk('item-use-specific', tamedFed && stoneDmg === 0 && rockDmg === 0 && emptyPanel && saddleTap, `feedTamed=${tamedFed} stoneDmg=${stoneDmg} rockDmg=${rockDmg} emptyPanel=${emptyPanel} saddleTap=${saddleTap}`);
+        // 가방 ↔ 핫바 (20261226f: 가 넓은 그리드에서 칸 선택 → 선택 아이템 바의 '핫바로 이동' / '핫바에서 빼기')
         {
           const hbKeep = [...player.hotbar], invKeep2 = { ...player.inv };
-          player.hotbar = ['meat', 'fish', 'plant', 'wood', 'stone', 'saddle', 'axe'];
+          player.hotbar = ['starter_rock', 'meat', 'fish', 'plant', 'wood', 'stone', 'saddle'];
           player.inv.meat = 3; player.inv.hide = 2; player.heldItem = null;
           renderHotbar();
           openCraft('bag');
-          const hideRow = [...dom.bagList.querySelectorAll('button[data-tohot]')].find((b) => b.dataset.tohot === 'hide');
+          const hideCell = dom.bagList.querySelector('.bag-cell[data-bagsel="hide"]');
+          if (hideCell) hideCell.click();
+          const hideRow = dom.bagList.querySelector('.bag-selbar button[data-tohot="hide"]');
           if (hideRow) hideRow.click();
           const tookOut = player.hotbar.includes('hide') && player.heldItem === 'hide';
           const slotOfHide = player.hotbar.indexOf('hide');
-          const hidePut = [...dom.bagList.querySelectorAll('button[data-putbag]')].find((b) => +b.dataset.putbag === slotOfHide);
+          const hidePut = dom.bagList.querySelector(`.bag-selbar button[data-putbag="${slotOfHide}"]`);
           if (hidePut) hidePut.click();
           const putBack = !player.hotbar.includes('hide') && player.heldItem !== 'hide' && player.inv.hide === 2;
           closeCraft();
           player.hotbar = hbKeep; player.inv = invKeep2; renderHotbar(); player.heldItem = null; syncHeldItem();
           chk('bag-hotbar-move', tookOut && putBack, `tookOut=${tookOut} putBack=${putBack}`);
         }
+      }
+
+      // 4f) 20261226f: 🪨 바위(starter_rock) ↔ 돌(stone) 완전 분리 —
+      //   · 새 게임: starter_rock 1 / stone 0, 핫바 ['starter_rock'] 단독
+      //   · 🪨 바위 하나만 들고 나무·바위 캐기 → wood / stone(전리품 돌) 획득, starter_rock은 1개 고정
+      //   · 맨손 → 채집 차단(0) / 돌(stone) 들고 캐기 → 차단(재료 전용 토스트)
+      //   · 🔨 제작대·🪓 돌도끼 제작 시 stone 소비 + starter_rock 보존 · addInv/가방 넣기로도 starter_rock 불가
+      //   · 구 세이브(starter_rock 없음/2개) 로드 → 1개로 정규화, 나머지 인벤토리·핫바 보존
+      {
+        debug.newWorld(); tick(1 / 60, true);
+        closeCraft(); clearPlacedWorkbenches();
+        const freshRock = player.inv.starter_rock, freshStone = (player.inv.stone || 0);
+        const freshHotbar = JSON.stringify(player.hotbar) === JSON.stringify(['starter_rock']);
+        const freshDom = dom.hotbar.querySelectorAll('.hb-slot').length === 1 && !!dom.hotbar.querySelector('.hb-slot[data-item="starter_rock"]')
+          && dom.hotbar.querySelector('.hb-slot[data-item="starter_rock"] .hb-num').textContent === '1';
+        player.heldItem = 'starter_rock'; syncHeldItem();
+        const rockDmg = nodeDamage();
+        const rock3d = !!(explorer.heldMeshes.starter_rock && explorer.heldMeshes.starter_rock.children.length >= 4 && explorer.heldMeshes.starter_rock !== explorer.heldMeshes.stone)
+          && explorer.heldKind === 'starter_rock' && explorer.visibleHeldItems().join() === 'starter_rock';
+        // 🪨 바위 1개만 들고 나무·바위 부수기 → wood / stone(돌) 획득, starter_rock은 여전히 1개
+        const sTree = nodes.find((n) => n.alive && n.kind === 'tree') || nodes.find((n) => n.kind === 'tree');
+        const sRock = nodes.find((n) => n.alive && n.kind === 'rock') || nodes.find((n) => n.kind === 'rock');
+        let treeStone = 0, rockStone = 0, treeWood = 0, treeHits = 0, rockHits = 0;
+        if (sTree) {
+          sTree.alive = true; sTree.hp = sTree.maxHp; sTree.group.visible = true; sTree.respawnT = 0;
+          debug.teleport(sTree.x + 1.5, sTree.z + 1.5, 0); tick(1 / 30, true);
+          player.heldItem = 'starter_rock'; syncHeldItem();
+          const wood0 = player.inv.wood || 0, st0 = player.inv.stone || 0;
+          for (let i = 0; i < 40 && sTree.alive; i++) { hitNode(sTree); treeHits++; }
+          treeWood = (player.inv.wood || 0) - wood0; treeStone = (player.inv.stone || 0) - st0;
+        }
+        if (sRock) {
+          sRock.alive = true; sRock.hp = sRock.maxHp; sRock.group.visible = true; sRock.respawnT = 0;
+          debug.teleport(sRock.x + 1.5, sRock.z + 1.5, 0); tick(1 / 30, true);
+          player.heldItem = 'starter_rock'; syncHeldItem();
+          const st1 = player.inv.stone || 0;
+          for (let i = 0; i < 40 && sRock.alive; i++) { hitNode(sRock); rockHits++; }
+          rockStone = (player.inv.stone || 0) - st1;
+        }
+        const rockFixedAfterChop = player.inv.starter_rock === 1;
+        // 맨손 → 차단(0 대미지) / 돌(stone) 들고 캐기 → 차단 + 재료 전용 토스트
+        const hpTreeNode = nodes.find((n) => n.alive && n.kind === 'tree');
+        let bareBlocked = false, stoneBlocked = false, stoneToast = '', bareToast = '';
+        if (hpTreeNode) {
+          debug.teleport(hpTreeNode.x + 1.5, hpTreeNode.z + 1.5, 0); tick(1 / 30, true);
+          player.heldItem = null; syncHeldItem(); app.nodeDenyT = 0;
+          const h0 = hpTreeNode.hp;
+          bareBlocked = hitNode(hpTreeNode) === false && hpTreeNode.hp === h0 && nodeDamage() === 0;
+          bareToast = dom.toast.textContent;
+          player.heldItem = 'stone'; syncHeldItem(); app.nodeDenyT = 0;
+          const h1 = hpTreeNode.hp;
+          stoneBlocked = hitNode(hpTreeNode) === false && hpTreeNode.hp === h1 && nodeDamage() === 0;
+          stoneToast = dom.toast.textContent;
+        }
+        const stoneToastOk = /돌은 제작 재료야!/.test(stoneToast) && /바위나 .*도끼를 들고 캐 줘/.test(stoneToast);
+        // 제작 재료로 돌(stone) 소비 — 🔨 제작대(목재3+돌2) · 🪓 돌도끼(목재2+돌3) 제작 후에도 starter_rock은 1개 그대로
+        player.inv.wood = 6; player.inv.stone = 6;
+        const rockBeforeCraft = player.inv.starter_rock;
+        closeCraft(); clearPlacedWorkbenches();
+        const wbMade = craftItem('workbench');
+        const woodAfterWb = player.inv.wood, stoneAfterWb = player.inv.stone;
+        const axeMade = craftItem('axe');
+        const craftOk = wbMade === true && woodAfterWb === 3 && stoneAfterWb === 4 && axeMade === true && player.inv.wood === 1 && player.inv.stone === 1
+          && player.inv.starter_rock === rockBeforeCraft && rockBeforeCraft === 1;
+        // 어떤 경로로도 starter_rock은 더 얻을 수 없다 (addInv 차단 · 수량 불변 · 핫바에서 빼기 차단)
+        const addBlocked = addInv('starter_rock', 1) === false && addInv('starter_rock', 5) === false && player.inv.starter_rock === 1;
+        const hbKeepF = [...player.hotbar], invKeepF = { ...player.inv };
+        player.hotbar = ['starter_rock', 'wood', 'stone']; renderHotbar();
+        const putBagBlocked = putHotbarInBag(0) === false && player.hotbar.includes('starter_rock') && player.inv.starter_rock === 1 && /가방에 넣을 수 없/.test(dom.toast.textContent);
+        player.hotbar = hbKeepF; player.inv = invKeepF; renderHotbar();
+        // 구 세이브 호환: starter_rock 없음 / 2개로 저장 → 로드 시 1개로 정규화, 다른 인벤토리·핫바는 보존
+        const savedF = saveWorld('selftest-rock');
+        const rawLegacy = readSave() || serializeWorld();
+        const legacyA = JSON.parse(JSON.stringify(rawLegacy));
+        delete legacyA.player.inv.starter_rock;
+        legacyA.player.inv.wood = 7; legacyA.player.inv.stone = 5; legacyA.player.hotbar = ['stone', 'wood'];
+        player.inv = { ...START_INV }; player.hotbar = ['starter_rock']; renderHotbar();
+        const loadA = loadWorld(legacyA); tick(1 / 60, true);
+        const legacyAOk = loadA === true && player.inv.starter_rock === 1 && player.inv.wood === 7 && player.inv.stone === 5
+          && Array.isArray(player.hotbar) && player.hotbar[0] === 'starter_rock' && player.hotbar.includes('stone') && player.hotbar.includes('wood');
+        const legacyB = JSON.parse(JSON.stringify(rawLegacy));
+        legacyB.player.inv.starter_rock = 2; legacyB.player.inv.stone = 4; legacyB.player.hotbar = ['starter_rock', 'stone'];
+        const loadB = loadWorld(legacyB); tick(1 / 60, true);
+        const legacyBOk = loadB === true && player.inv.starter_rock === 1 && player.inv.stone === 4
+          && JSON.stringify(player.hotbar) === JSON.stringify(['starter_rock', 'stone']);
+        player.heldItem = 'starter_rock'; syncHeldItem();
+        const holdNow = explorer.heldKind === 'starter_rock' && explorer.visibleHeldItems().join() === 'starter_rock';
+        chk('starter-rock-vs-stone', freshRock === 1 && freshStone === 0 && freshHotbar && freshDom && rockDmg > 0 && rock3d
+          && treeHits > 0 && treeWood > 0 && rockHits > 0 && rockStone > 0 && rockFixedAfterChop
+          && bareBlocked && /맨손으로는 못 캐!/.test(bareToast) && stoneBlocked && stoneToastOk && craftOk && addBlocked && putBagBlocked
+          && savedF && legacyAOk && legacyBOk && holdNow,
+          `fresh(rock=${freshRock}, stone=${freshStone}, hotbar=${freshHotbar}, dom=${freshDom}) rockDmg=${rockDmg} held3d=${rock3d} tree(wood+${treeWood}, stone+${treeStone}, hits=${treeHits}) rock(stone+${rockStone}, hits=${rockHits}) fixed=${rockFixedAfterChop} bare=${bareBlocked}(${bareToast}) stone=${stoneBlocked}(${stoneToast}) craft=${craftOk}(wood ${woodAfterWb}, stone ${stoneAfterWb}→${player.inv.stone}) addBlock=${addBlocked} putBag=${putBagBlocked} legacyA=${legacyAOk} legacyB=${legacyBOk} hold=${holdNow}`);
+      }
+
+      // 4g) 20261226f: 🎒 가방·장비 탭 — 마인크래프트풍 5열 칸 그리드 + 오른쪽 세로 장비 5칸(투구·갑옷·바지·부츠·배낭)
+      //   그리드 슬롯 수(5열 × 용량 행수, 최소 22칸) · 빈 칸 표시 · 칸 탭 선택 강조 + 선택 아이템 바 · 핫바로 이동/빼기 · 사용 ·
+      //   장비 칸 탭 장착/해제 · 바지 칸 준비 중 안내 · 배낭 확장 시 행 자동 증가 · 좌우 영역이 겹치지 않고 패널 안에 들어옴
+      {
+        debug.newWorld(); tick(1 / 60, true);
+        closeCraft(); clearPlacedWorkbenches();
+        const invKeepG = { ...player.inv }, equipKeepG = { ...player.equip }, hbKeepG = [...player.hotbar], heldKeepG = player.heldItem, hpKeepG = player.hp;
+        player.inv.leather_armor = 2; player.inv.iron_helm = 1; player.inv.small_pack = 1; player.inv.tonic = 1; player.hp = 50;
+        renderHotbar();
+        openCraft('bag');
+        tick(1 / 60, true);
+        const grid = dom.bagList.querySelector('.bag-grid');
+        const cells = grid ? [...grid.querySelectorAll('.bag-cell')] : [];
+        const ownedN = Object.keys(player.inv).filter((id) => ITEMS[id] && invCount(id) > 0 && !(ITEMS[id].slot && player.equip[ITEMS[id].slot] === id) && !(ITEMS[id].pack && player.equip.pack === id)).length;
+        const baseCap = bagCap();
+        const expectSlots = Math.max(25, Math.ceil(baseCap / 5) * 5);
+        const cols = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length : 0;
+        const emptyCells = cells.filter((c) => c.classList.contains('empty')).length;
+        const gridOk = !!grid && cells.length === expectSlots && cells.length >= 22 && cols === 5 && cells.length % 5 === 0
+          && cells.length - emptyCells === ownedN && ownedN >= 4 && emptyCells >= 1;
+        const eqCol = dom.bagList.querySelector('.bag-equip');
+        const eqBtns = eqCol ? [...eqCol.querySelectorAll('.bag-eq-slot')] : [];
+        const eqSlots = eqBtns.map((b) => b.dataset.eqslot);
+        const silhouettes = eqBtns.filter((b) => b.querySelector('svg')).length;
+        const eqOk = !!eqCol && JSON.stringify(eqSlots) === JSON.stringify(['helm', 'chest', 'legs', 'boots', 'pack']) && silhouettes === 5;
+        const gr = grid ? grid.getBoundingClientRect() : null, er = eqCol ? eqCol.getBoundingClientRect() : null, br = dom.bagList.getBoundingClientRect();
+        const cell0 = cells[0] ? cells[0].getBoundingClientRect() : null;
+        const layoutOk = !!gr && !!er && gr.right <= er.left + 1 && er.right <= br.right + 1 && gr.left >= br.left - 1 && gr.width > 0
+          && !!cell0 && Math.abs(cell0.width - cell0.height) <= 2 && cell0.width >= 24;
+        const rockCell = grid ? grid.querySelector('.bag-cell[data-bagsel="starter_rock"]') : null;
+        const rockCellOk = !!rockCell && rockCell.querySelector('.bc-ico').textContent === '🪨' && rockCell.querySelector('.bc-num').textContent === '1'
+          && rockCell.classList.contains('tool') && !!rockCell.querySelector('.bc-hot') && rockCell.querySelector('.bc-hot').textContent === '1';
+        // 칸 탭 → 선택 강조 + 선택 아이템 바(이름·설명·원터치 버튼)
+        const armorCell = grid ? grid.querySelector('.bag-cell[data-bagsel="leather_armor"]') : null;
+        if (armorCell) armorCell.click();
+        const selBar = dom.bagList.querySelector('.bag-selbar');
+        const selOk = !!armorCell && !!selBar && selBar.classList.contains('on') && selBar.dataset.selid === 'leather_armor'
+          && /가죽 갑옷/.test(selBar.textContent) && /방어력 \+4/.test(selBar.textContent) && !!selBar.querySelector('button[data-equip="leather_armor"]')
+          && !!dom.bagList.querySelector('.bag-cell.sel[data-bagsel="leather_armor"]');
+        // 장착 버튼 → 오른쪽 장비 열 갑옷 칸에 아이콘 + 그리드에서 빠짐 + 방어력 반영
+        const equipBtn = selBar ? selBar.querySelector('button[data-equip="leather_armor"]') : null;
+        if (equipBtn) equipBtn.click();
+        const chestBtn = dom.bagList.querySelector('.bag-eq-slot[data-eqslot="chest"]');
+        const equipOk = player.equip.chest === 'leather_armor' && playerDefense() === 4 && !!chestBtn && chestBtn.classList.contains('on')
+          && chestBtn.textContent.includes('🦺') && !dom.bagList.querySelector('.bag-cell[data-bagsel="leather_armor"]');
+        // 장비 칸으로 장착/해제: 가방에서 iron_helm 선택 → 투구 칸 탭 → 장착, 투구 칸 재탭 → 해제(가방 복귀)
+        const helmCell = dom.bagList.querySelector('.bag-cell[data-bagsel="iron_helm"]');
+        if (helmCell) helmCell.click();
+        const helmSlotBtn = dom.bagList.querySelector('.bag-eq-slot[data-eqslot="helm"]');
+        if (helmSlotBtn) helmSlotBtn.click();
+        const helmOn = player.equip.helm === 'iron_helm' && dom.bagList.querySelector('.bag-eq-slot[data-eqslot="helm"]').classList.contains('on');
+        const helmSlotBtn2 = dom.bagList.querySelector('.bag-eq-slot[data-eqslot="helm"]');
+        if (helmSlotBtn2) helmSlotBtn2.click();
+        const helmOff = player.equip.helm === null && !!dom.bagList.querySelector('.bag-cell[data-bagsel="iron_helm"]') && player.inv.iron_helm === 1;
+        // 바지 칸 탭 → 미지원 안내 토스트만, 오류 없음
+        const legsBtn = dom.bagList.querySelector('.bag-eq-slot[data-eqslot="legs"]');
+        if (legsBtn) legsBtn.click();
+        const legsOk = /바지/.test(dom.toast.textContent) && player.equip.legs === undefined;
+        // '핫바로 이동' / '핫바에서 빼기' 원터치 버튼
+        const tonicCell = dom.bagList.querySelector('.bag-cell[data-bagsel="tonic"]');
+        if (tonicCell) tonicCell.click();
+        const toHotBtn = dom.bagList.querySelector('.bag-selbar button[data-tohot="tonic"]');
+        if (toHotBtn) toHotBtn.click();
+        const tonicOnHot = player.hotbar.includes('tonic') && !!dom.bagList.querySelector('.bag-cell[data-bagsel="tonic"] .bc-hot');
+        const putBtn = dom.bagList.querySelector('.bag-selbar button[data-putbag]');
+        if (putBtn) putBtn.click();
+        const tonicOffHot = !player.hotbar.includes('tonic') && !!dom.bagList.querySelector('.bag-selbar button[data-tohot="tonic"]');
+        // '사용' 원터치 버튼 → 회복약 사용으로 체력 회복 + 수량 0 (tonic은 방금 '핫바에서 빼기' 후에도 선택 상태가 유지된다)
+        const hpBeforeUse = player.hp;
+        const useBtn = dom.bagList.querySelector('.bag-selbar button[data-use="tonic"]');
+        if (useBtn) useBtn.click();
+        const useOk = player.hp > hpBeforeUse && player.inv.tonic === 0;
+        // 배낭 확장(+40 → 한도 70) 시 그리드 행 자동 증가(70칸)
+        player.equip.pack = 'explorer_pack'; app.bagSel = null; renderBag();
+        const bigCells = dom.bagList.querySelectorAll('.bag-cell').length;
+        const capExpOk = bagCap() === 70 && bigCells === 70 && bigCells % 5 === 0 && bigCells > cells.length;
+        closeCraft();
+        player.inv = invKeepG; player.equip = equipKeepG; player.hotbar = hbKeepG; player.heldItem = heldKeepG; player.hp = hpKeepG;
+        refreshEquipVisual(); renderHotbar(); updateInvHUD(); app.bagSel = null;
+        chk('bag-grid-equip-ui', gridOk && eqOk && layoutOk && rockCellOk && selOk && equipOk && helmOn && helmOff && legsOk && tonicOnHot && tonicOffHot && useOk && capExpOk,
+          `cells=${cells.length}/${expectSlots} cols=${cols} owned=${ownedN} empty=${emptyCells} eq=${eqSlots.join(',')} svg=${silhouettes} layout=${layoutOk} rock=${rockCellOk} sel=${selOk} equip=${equipOk} helm=${helmOn}/${helmOff} legs=${legsOk} hot=${tonicOnHot}/${tonicOffHot} use=${useOk} capExp=${capExpOk}(${bigCells}칸@cap${bagCap()}) vp=${innerWidth}x${innerHeight}`);
       }
 
       // 4c) 반수생 공룡(스피노·바리오닉스) 수영 — 물에 들어가면 수면에 떠서 이동
@@ -5384,8 +5683,8 @@ window.__dino = {
       chk('throw-food-tame', tameAfterFood > 0, `raptor.tame=${tameAfterFood.toFixed(1)} inv=${JSON.stringify(player.inv)}`);
 
       // 5b) 기본 지급 먹이·맞는 먹이/틀린 먹이 안내·상호작용 패널
-      // 20261225a: 새 게임 시작 시 먹이류 0개 · 돌 1개만 (사용자 확정)
-      chk('start-inventory', START_INV.meat === 0 && START_INV.fish === 0 && START_INV.plant === 0 && START_INV.wood === 0 && START_INV.stone === 1, `START_INV=${JSON.stringify(START_INV)}`);
+      // 20261225a: 새 게임 시작 시 먹이류 0개 · 20261226f: 시작 기본 도구는 🪨 바위 1개, 돌(stone)은 0개
+      chk('start-inventory', START_INV.meat === 0 && START_INV.fish === 0 && START_INV.plant === 0 && START_INV.wood === 0 && (START_INV.stone || 0) === 0 && START_INV.starter_rock === 1, `START_INV=${JSON.stringify(START_INV)}`);
       const diets = new Set(SPECIES_LIST.map((s) => s.diet));
       chk('diet-3-types', diets.has('meat') && diets.has('fish') && diets.has('plant'), [...diets].join(','));
       const trike = wilds.find((w) => w.sp.id === 'trike' && !w.exhausted);
@@ -5610,7 +5909,7 @@ window.__dino = {
         const sp0 = { x: app.spawn.x, z: app.spawn.z };
         player.inv.meat = 37; player.inv.fish = 21; player.inv.plant = 33; player.inv.wood = 14; player.inv.stone = 9;
         app.craft.saddle = 2; app.craft.axe = 1;
-        player.hotbar = ['stone', 'wood', 'meat']; renderHotbar(); // 20261226a: 핫바 저장·복원 확인용
+        player.hotbar = ['starter_rock', 'stone', 'wood', 'meat']; renderHotbar(); // 20261226a: 핫바 저장·복원 확인용 · 20261226f: 1번 칸은 바위 고정
         player.heldItem = 'meat'; syncHeldItem();
         const comp = debug.addCompanion('raptor', sp0.x + 4, sp0.z + 8);
         comp.level = 3; comp.xp = 12; comp.saddled = true; comp.mode = 'stay';
@@ -5624,8 +5923,8 @@ window.__dino = {
         const didSave = saveWorld('selftest');
         const entryOk = !!dom.btnWorld && !dom.btnWorld.disabled && /공룡 1마리/.test(dom.worldNote.textContent) && /저장/.test(dom.worldNote.textContent);
         const raw = readSave();
-        const rawOk = !!raw && raw.party.length === 1 && raw.player.inv.meat === 37 && raw.player.heldItem === 'meat' && raw.spawn.x === sp0.x && raw.boat && isFinite(raw.boat.x)
-          && JSON.stringify(raw.player.hotbar) === JSON.stringify(['stone', 'wood', 'meat']);
+        const rawOk = !!raw && raw.party.length === 1 && raw.player.inv.meat === 37 && raw.player.inv.starter_rock === 1 && raw.player.heldItem === 'meat' && raw.spawn.x === sp0.x && raw.boat && isFinite(raw.boat.x)
+          && JSON.stringify(raw.player.hotbar) === JSON.stringify(['starter_rock', 'stone', 'wood', 'meat']);
         // 상태 망가뜨리기
         player.inv.meat = 0; player.inv.wood = 0; app.craft.saddle = 0; app.craft.axe = 0; player.hp = 10;
         player.heldItem = null; syncHeldItem();
@@ -5636,11 +5935,12 @@ window.__dino = {
         tick(1 / 60, true);
         const ep = party[0];
         const posOk = didLoad && Math.hypot(player.pos.x - savedPos.x, player.pos.z - savedPos.z) < 0.6;
-        const invOk = player.inv.meat === 37 && player.inv.fish === 21 && player.inv.plant === 33 && player.inv.wood === 14 && player.inv.stone === 9;
+        const invOk = player.inv.meat === 37 && player.inv.fish === 21 && player.inv.plant === 33 && player.inv.wood === 14 && player.inv.stone === 9 && player.inv.starter_rock === 1;
         const craftOk = app.craft.saddle === 2 && app.craft.axe === 1;
         const heldOk = player.heldItem === 'meat' && explorer.heldKind === 'meat' && explorer.heldGroup.visible;
-        const hotbarOk = JSON.stringify(player.hotbar) === JSON.stringify(['stone', 'wood', 'meat'])
-          && dom.hotbar.querySelectorAll('.hb-slot').length === 3
+        const hotbarOk = JSON.stringify(player.hotbar) === JSON.stringify(['starter_rock', 'stone', 'wood', 'meat'])
+          && dom.hotbar.querySelectorAll('.hb-slot').length === 4
+          && (dom.hotbar.querySelector('.hb-slot[data-item="starter_rock"] .hb-num') || {}).textContent === '1'
           && (dom.hotbar.querySelector('.hb-slot[data-item="wood"] .hb-num') || {}).textContent === '14'
           && (dom.hotbar.querySelector('.hb-slot[data-item="meat"] .hb-num') || {}).textContent === '37';
         const spawnOk2 = Math.hypot(app.spawn.x - sp0.x, app.spawn.z - sp0.z) < 0.01;
@@ -5749,7 +6049,7 @@ window.__dino = {
         const carno = wilds.find((w) => w.sp.id === 'carnotaurus');
         for (const k of SERUM_IDS) player.inv[k] = 0;
         player.inv.syringe = 1; player.inv.serum_rex = 0; player.inv.serum_raptor = 0; player.inv.serum_carno = 0; player.inv.serum_trike = 0;
-        player.heldItem = null; player.hotbar = ['stone', 'syringe']; renderHotbar();
+        player.heldItem = null; player.hotbar = ['starter_rock', 'syringe']; renderHotbar();
         const syrSlot = dom.hotbar.querySelector('.hb-slot[data-item="syringe"]');
         if (syrSlot) syrSlot.click();
         const heldSyringe = player.heldItem === 'syringe' && explorer.heldKind === 'syringe' && explorer.visibleHeldItems().join() === 'syringe';
@@ -5849,7 +6149,7 @@ window.__dino = {
           tick(1 / 60, true);
           for (let i = 0; i < 8; i++) tick(1 / 60, true);
           const notAuto = nest.active === true && (player.inv.egg_dino || 0) === 0; // 가까이 서 있어도 자동으로 주워지지 않는다
-          player.heldItem = 'stone'; syncHeldItem();
+          player.heldItem = 'starter_rock'; syncHeldItem();
           onTapTarget({ kind: 'pickup', p: nest });
           eggBlockOk = notAuto && nest.active === true && /빈손으로 탭해야/.test(dom.toast.textContent) && (player.inv.egg_dino || 0) === 0;
           player.heldItem = null; syncHeldItem();
@@ -5860,7 +6160,7 @@ window.__dino = {
         }
         chk('wild-egg-pickup-tap', eggPickOk && eggBlockOk, nestInfo);
         // 2) 💉 빈 주사기 2개 제작 → 자연의 티렉스·랩터에게서 🧪 혈청 채취
-        // 20261226e: 빈 주사기·인큐베이터는 제작대 필요 레시피 → 플레이어 뒤 가까이에 테스트용 제작대 설치
+        // 20261226f: 빈 주사기·인큐베이터는 제작대 필요 레시피 → 플레이어 뒤 가까이에 테스트용 제작대 설치
         if (!benchUnlocked()) benchNearForTest();
         player.inv.wood = 4; player.inv.iron = 2; player.inv.flint = 2;
         const syr1 = craftItem('syringe'), syr2 = craftItem('syringe');
@@ -6107,7 +6407,7 @@ window.__dino = {
         if (app.craftOpen) renderCraft();
       }
       {
-        // 13c-2) 20261226e: 🔨 3D 설치형 제작대(workbench) —
+        // 13c-2) 20261226f: 🔨 3D 설치형 제작대(workbench) —
         //   휴대 제작(제작대 없이 wood3+stone2) → 손에 미니 제작대 3D 소품 → 빈 땅 탭으로 플레이어 앞 2.8m 설치 →
         //   원-원 충돌체 등록(통과 방지) → 원거리에서 고급 레시피 잠금(안내 토스트·배너·비활성 버튼) →
         //   근처(7m)에서 해금 → 제작대 탭(전체 메쉬 레이캐스트)으로 제작대 모드 해금 → 저장/복원(옛 세이브 호환) → 멀티 방송·수신
@@ -6121,7 +6421,7 @@ window.__dino = {
         try {
           // 1) 제작대 없음 — 재료가 있어도 고급 레시피(인큐베이터)는 잠금 + 안내 토스트 + 패널 배너·비활성 버튼, 제작대 버튼은 맨 위에 활성
           player.inv.wood = 10; player.inv.stone = 10; player.inv.iron = 3; player.inv.crystal = 1; player.inv.amber = 1;
-          player.hotbar = ['stone']; player.heldItem = null; renderHotbar(); syncHeldItem();
+          player.hotbar = ['starter_rock']; player.heldItem = null; renderHotbar(); syncHeldItem();
           const incLockedRet = craftItem('incubator');
           lockedOk = incLockedRet === false && app.craft.incubator === 0 && dom.toast.textContent.includes(BENCH_LOCK_MSG) && player.inv.iron === 3;
           openCraft('craft');
@@ -6136,7 +6436,7 @@ window.__dino = {
           // 2) 휴대 제작: 🪵 목재 3 + 🪨 돌 2 → 🔨 제작대 (핫바 빈 칸 자동 추가)
           const w0 = player.inv.wood, s0 = player.inv.stone;
           craftBenchOk = craftItem('workbench') === true && player.inv.workbench === 1 && player.inv.wood === w0 - 3 && player.inv.stone === s0 - 2
-            && player.hotbar.includes('workbench') && ITEMS.workbench.name === '제작대'; // 제작대 없이 휴대 메뉴에서도 제작 가능
+            && player.inv.starter_rock === 1 && player.hotbar.includes('workbench') && ITEMS.workbench.name === '제작대'; // 제작대 없이 휴대 메뉴에서도 제작 가능
           // 3) 오른손에 미니 제작대 3D 소품 — 핫바 슬롯 탭으로 들기
           const wbSlot = dom.hotbar.querySelector('.hb-slot[data-item="workbench"]');
           if (wbSlot) wbSlot.click();
@@ -6347,8 +6647,8 @@ window.__dino = {
           debug.teleport(treeN.x + 2.2, treeN.z + 2.2, 0); tick(1 / 60, true);
           treeHit = tapAtWorld(treeN, treePart);
           if (treeHit && treeHit.kind === 'node' && treeHit.n === treeN) {
-            player.inv.stone = Math.max(1, player.inv.stone || 0);
-            player.heldItem = 'stone'; syncHeldItem();
+            player.inv.starter_rock = 1;
+            player.heldItem = 'starter_rock'; syncHeldItem();
             debug.teleport(treeN.x + 2.2, treeN.z + 2.2, 0);
             const hp0 = treeN.hp; onTapTarget(treeHit); treeChop = treeN.hp < hp0;
           }
@@ -6358,7 +6658,7 @@ window.__dino = {
           debug.teleport(rockN.x + 2.2, rockN.z + 2.2, 0); tick(1 / 60, true);
           rockHit = tapAtWorld(rockN, rockPart);
           if (rockHit && rockHit.kind === 'node' && rockHit.n === rockN) {
-            player.heldItem = 'stone'; syncHeldItem();
+            player.heldItem = 'starter_rock'; syncHeldItem();
             debug.teleport(rockN.x + 2.2, rockN.z + 2.2, 0);
             const hp0 = rockN.hp; onTapTarget(rockHit); rockChop = rockN.hp < hp0;
           }
@@ -6432,7 +6732,7 @@ window.__dino = {
           const onlineUi = net.status === 'online' && net.connected === true && dom.multiStatus.textContent === `방 ${roomCode} · 1명 접속`
             && dom.multiDot.classList.contains('online') && dom.btnMultiHud.classList.contains('live');
           link = dom.multiLink.value || '';
-          const linkOk = link.includes('v=20261226e') && link.includes(`room=${roomCode}`) && link === inviteLink(roomCode) && /^https?:\/\//.test(link);
+          const linkOk = link.includes('v=20261226f') && link.includes(`room=${roomCode}`) && link === inviteLink(roomCode) && /^https?:\/\//.test(link);
           const copyBtnOk = !!dom.multiCopy && /링크 복사/.test(dom.multiCopy.textContent);
           const roomOk = codeShape && connectingUi && onlineUi && linkOk && copyBtnOk && net.name === '테스터';
           // 4) 같은 방에 친구가 들어온 상황(실제 MQTT PUBLISH 패킷을 소켓에 전달) → 2명 접속 · 배지 2 · 참가자 칩
