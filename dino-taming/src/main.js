@@ -1,16 +1,16 @@
 // DINO TAMER — 메인 게임 루프 (탐험·채집·길들이기·탑승·스킬·성격 AI·바이옴·해양)
-import THREE from './three.js?v=20261225b';
-import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261225b';
+import THREE from './three.js?v=20261226a';
+import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261226a';
 import {
   buildWorld, heightAt, biomeAt, WORLD, BIOMES, isDeepWater, riverDist, RIVER,
   makeCarrot, makeCabbage, makePumpkin, makeBerryBush, makeFernShoot, makeAvocado,
   makePine, makeBroadleaf, makePalm, makeDeadTree, makeRock,
-} from './world.js?v=20261225b';
-import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261225b';
-import { buildDino } from './dinomodels.js?v=20261225b';
-import { buildExplorer, installZoomGuards } from './player.js?v=20261225b';
-import { Sfx } from './audio.js?v=20261225b';
-import { heartTexture, glowTexture } from './textures.js?v=20261225b';
+} from './world.js?v=20261226a';
+import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261226a';
+import { buildDino } from './dinomodels.js?v=20261226a';
+import { buildExplorer, installZoomGuards } from './player.js?v=20261226a';
+import { Sfx } from './audio.js?v=20261226a';
+import { heartTexture, glowTexture } from './textures.js?v=20261226a';
 
 /* ── 전역 상태 ───────────────────────────────────────── */
 let renderer, scene, camera, world, sfx, explorer;
@@ -25,13 +25,15 @@ const app = {
 };
 // 20261225a: 시작 인벤토리 — 사용자 확정 "처음에는 돌 1개만" (먹이·목재·기타 자원 전부 0개)
 const START_INV = { meat: 0, fish: 0, plant: 0, wood: 0, stone: 1 };
-const DEFAULT_HOTBAR = ['meat', 'fish', 'plant', 'wood', 'stone', 'saddle', 'axe'];
+// 20261226a: 시작 핫바에는 🪨 돌 1칸만 — 0개 아이템이 회색으로 깔리지 않는다. 새로 얻는 아이템은 빈 자리(최대 7칸)에 자동으로 올라간다
+const HOTBAR_MAX = 7;
+const INITIAL_HOTBAR = ['stone'];
 const player = {
   pos: new THREE.Vector3(0, heightAt(0, 6), 6), yaw: Math.PI, hp: 100, maxHp: 100,
   riding: null, boat: null, flying: false, alt: 0, swim: false, gait: 0, stepT: 0, dustT: 0, sprinting: false,
   inv: { ...START_INV }, selFood: 'meat', heldItem: null,
   equip: { helm: null, chest: null, boots: null, pack: null },
-  hotbar: [...DEFAULT_HOTBAR],
+  hotbar: [...INITIAL_HOTBAR],
   dashT: 0, dashSpeed: 0, dashHit: null, dashDmg: 0, dashCd: 0, dashKnock: 0, dashStun: 0,
   areaHitAt: 0, areaHit: null,
 };
@@ -659,9 +661,10 @@ function updateNodes(dt) {
     }
   }
 }
-// 20261225a: 들고 있는 아이템에 따라 채집 속도·피해가 달라진다 — 맨손 느림 / 돌 빠름 / 도끼 최강 / 철도끼 최상
+// 20261225a: 들고 있는 아이템에 따라 채집 속도·피해가 달라진다 — 맨손 금지(0) / 돌 빠름 / 도끼 최강 / 철도끼 최상
 function nodeDamage() {
   const h = player.heldItem;
+  if (!h) return 0; // 20261226a: 맨손으로는 나무·바위를 캐지 못한다 (0 대미지)
   let mul = 0.55;
   if (h === 'axe') mul = 2.8;
   else if (h === 'iron_axe') mul = 3.6;
@@ -673,6 +676,15 @@ function nodeDamage() {
 function hitNode(n) {
   if (!n || !n.alive) return false;
   const dmg = nodeDamage();
+  // 20261226a: 맨손 차단 — 0 대미지, 안내 토스트(연속 탭 도배 방지 쿨다운)
+  if (dmg <= 0) {
+    if (app.time > (app.nodeDenyT || 0)) {
+      app.nodeDenyT = app.time + 0.9;
+      toast('맨손으로는 못 캐! 돌이나 도끼를 들고 탭해 줘 🪨', 1.8);
+      sfx.deny();
+    }
+    return false;
+  }
   n.hp = Math.max(0, n.hp - dmg);
   n.shakeT = 0.35;
   sfx.hit();
@@ -774,7 +786,9 @@ function toastBagFull() { toast('🎒 가방이 가득 찼어! 배낭을 만들�
 function addInv(id, n = 1, silent = false) {
   if (!ITEMS[id]) return false;
   if (bagUsed() + n > bagCap()) { if (!silent) toastBagFull(); return false; }
-  player.inv[id] = (player.inv[id] || 0) + n;
+  const had = player.inv[id] || 0;
+  player.inv[id] = had + n;
+  if (had <= 0) hotbarAutoAdd(id); // 20261226a: 처음 얻은 들 수 있는 아이템은 핫바 빈 자리로 자동으로
   return true;
 }
 function canCraft(r) { return Object.entries(r.cost).every(([k, v]) => invCount(k) >= v); }
@@ -784,9 +798,9 @@ function craftItem(id) {
   if (r.once && app.craft[id] > 0) { toast(`${r.icon} ${r.name}은(는) 이미 가지고 있어요`, 1.8); sfx.deny(); return false; }
   if (!canCraft(r)) { toast('재료가 부족해요! 🪨 돌을 들고 🌳 나무·🪨 바위를 캐 보세요', 2.4); sfx.deny(); return false; }
   for (const [k, v] of Object.entries(r.cost)) { if (k === 'saddle') app.craft.saddle -= v; else if (k === 'axe') app.craft.axe = 0; else player.inv[k] = (player.inv[k] || 0) - v; }
-  if (id === 'saddle') { app.craft.saddle++; toast('🐴 공룡 안장 완성! 길들인 공룡에게 씌워 탑승하세요', 2.6); }
-  else if (id === 'axe') { app.craft.axe = 1; player.inv.axe = 1; toast('🪓 돌도끼 완성! 들고 나무·바위 캐기·공룡 약화에 쓰세요', 2.6); }
-  else { player.inv[id] = (player.inv[id] || 0) + 1; toast(`${r.icon} ${r.name} 완성! ${ITEMS[id].use || ''}`, 2.2); }
+  if (id === 'saddle') { app.craft.saddle++; hotbarAutoAdd('saddle'); toast('🐴 공룡 안장 완성! 길들인 공룡에게 씌워 탑승하세요', 2.6); }
+  else if (id === 'axe') { app.craft.axe = 1; player.inv.axe = 1; hotbarAutoAdd('axe'); toast('🪓 돌도끼 완성! 들고 나무·바위 캐기·공룡 약화에 쓰세요', 2.6); }
+  else { player.inv[id] = (player.inv[id] || 0) + 1; hotbarAutoAdd(id); toast(`${r.icon} ${r.name} 완성! ${ITEMS[id].use || ''}`, 2.2); }
   sfx.tame();
   updateInvHUD();
   renderCraft();
@@ -846,12 +860,12 @@ function renderBag() {
     const id = eq[s];
     return `<button type="button" class="bag-slot${id ? ' on' : ''}" data-unequip="${s}">${label}: ${id ? ITEMS[id].icon + ' ' + ITEMS[id].name + ' ✕' : '비어 있음'}</button>`;
   }).join('') + '</div>';
-  // 핫바에 올라간 아이템 — 가방에 넣기
-  html += `<div class="craft-cat">📥 핫바에 올라간 아이템</div><div class="bag-hot">` + player.hotbar.map((id, i) => {
-    if (!id) return `<button type="button" class="bag-hot-slot empty" disabled>${i + 1}번 빈 칸</button>`;
+  // 핫바에 올라간 아이템 — 가방에 넣기 (20261226a: 올라간 칸만 그리고, 남은 빈 자리는 몇 개인지 보여 준다)
+  html += `<div class="craft-cat">📥 핫바에 올라간 아이템 (${player.hotbar.length}/${HOTBAR_MAX})</div><div class="bag-hot">` + player.hotbar.map((id, i) => {
     const it = ITEMS[id];
+    if (!it) return '';
     return `<button type="button" class="bag-hot-slot" data-putbag="${i}">${i + 1}. ${it.icon} ${it.name} ×${invCount(id)} <em>가방에 넣기</em></button>`;
-  }).join('') + '</div>';
+  }).join('') + (player.hotbar.length < HOTBAR_MAX ? `<button type="button" class="bag-hot-slot empty" disabled>빈 칸 ${HOTBAR_MAX - player.hotbar.length}개 남음</button>` : '') + '</div>';
   let any = false;
   for (const cat of CAT_ORDER) {
     const rows = Object.entries(ITEMS).filter(([id, it]) => it.cat === cat && invCount(id) > 0 && !(it.slot && eq[it.slot] === id) && !(it.pack && eq.pack === id));
@@ -879,11 +893,38 @@ function renderBag() {
   dom.bagList.querySelectorAll('button[data-putbag]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); putHotbarInBag(+b.dataset.putbag); }));
 }
 // 핫바 ↔ 가방 (20261225a: 오른쪽 위 🎒 버튼 → 가방 창에서 핫바로 꺼내기 / 가방에 넣기)
+// 20261226a: 새로 얻은(0→1) 들 수 있는 아이템을 핫바 빈 자리(최대 7칸)에 자동으로 올린다
+function hotbarAutoAdd(id) {
+  if (!id || !ITEMS[id] || !isHeldKind(id)) return false;
+  if (player.hotbar.includes(id)) return false;
+  if (player.hotbar.length >= HOTBAR_MAX) return false;
+  player.hotbar.push(id);
+  renderHotbar();
+  return true;
+}
+// 저장된 핫바 정리 — 유효한 아이템만 최대 7칸, 중복·빈 칸 제거. 항목이 없던 옛 저장은 시작 핫바(돌 1개)
+function sanitizeHotbar(arr) {
+  if (!Array.isArray(arr)) return [...INITIAL_HOTBAR];
+  const out = [];
+  for (const id of arr) {
+    if (!id || !ITEMS[id] || !isHeldKind(id) || out.includes(id)) continue;
+    out.push(id);
+    if (out.length >= HOTBAR_MAX) break;
+  }
+  return out;
+}
 function takeFromBagToHotbar(id) {
-  if (!ITEMS[id] || invCount(id) <= 0) return false;
-  let slot = player.hotbar.indexOf(null);
-  if (slot < 0) slot = player.hotbar.length - 1;
-  player.hotbar[slot] = id;
+  if (!ITEMS[id] || invCount(id) <= 0 || !isHeldKind(id)) return false;
+  let slot = player.hotbar.indexOf(id);
+  if (slot < 0) {
+    if (player.hotbar.length < HOTBAR_MAX) { slot = player.hotbar.length; player.hotbar.push(id); }
+    else {
+      slot = HOTBAR_MAX - 1;
+      const old = player.hotbar[slot];
+      player.hotbar[slot] = id;
+      if (player.heldItem === old && !player.hotbar.includes(old)) { player.heldItem = null; syncHeldItem(); }
+    }
+  }
   renderHotbar();
   equipItem(id);
   renderCraft();
@@ -894,7 +935,7 @@ function takeFromBagToHotbar(id) {
 function putHotbarInBag(slot) {
   const id = player.hotbar[slot];
   if (!id) return false;
-  player.hotbar[slot] = null;
+  player.hotbar.splice(slot, 1);
   if (player.heldItem === id && !player.hotbar.includes(id)) { player.heldItem = null; syncHeldItem(); }
   renderHotbar();
   renderCraft();
@@ -904,14 +945,14 @@ function putHotbarInBag(slot) {
 }
 function renderHotbar() {
   if (!dom.hotbar) return;
+  // 20261226a: 실제로 핫바에 올라간 아이템만 그린다 — 새 게임 시작 직후에는 🪨 돌 1칸만
   dom.hotbar.innerHTML = player.hotbar.map((id, i) => {
     const it = id ? ITEMS[id] : null;
-    const ico = it ? it.icon : '·';
-    const label = it ? it.name : '빈 칸';
-    const numId = it && ['meat', 'fish', 'plant', 'wood', 'stone', 'saddle', 'axe'].includes(id) ? ` id="res-${id}"` : '';
+    if (!it) return '';
+    const numId = ['meat', 'fish', 'plant', 'wood', 'stone', 'saddle', 'axe'].includes(id) ? ` id="res-${id}"` : '';
     const btnId = id === 'axe' ? ' id="hb-axe"' : '';
-    const cls = 'hb-slot' + (it ? '' : ' empty') + (id === 'axe' ? ' tool' : '');
-    return `<button type="button" class="${cls}" data-item="${id || ''}" data-slot="${i}"${btnId} title="${label}" aria-label="${label}" aria-pressed="false"><span class="hb-key" aria-hidden="true">${i + 1}</span><span class="hb-ico">${ico}</span><b class="hb-num"${numId}>0</b></button>`;
+    const cls = 'hb-slot' + (id === 'axe' ? ' tool' : '');
+    return `<button type="button" class="${cls}" data-item="${id}" data-slot="${i}"${btnId} title="${it.name}" aria-label="${it.name}" aria-pressed="false"><span class="hb-key" aria-hidden="true">${i + 1}</span><span class="hb-ico">${it.icon}</span><b class="hb-num"${numId}>0</b></button>`;
   }).join('');
   cacheHotbarDom();
   syncHeldItem();
@@ -2665,11 +2706,7 @@ function onTapTarget(hit) {
     const d = Math.hypot(n.x - player.pos.x, n.z - player.pos.z);
     if (d > nodeReach(n)) { toast(`${n.def.icon} ${n.def.name}에 더 가까이 다가가 다시 탭하세요`, 1.8); sfx.deny(); return true; }
     player.yaw = yawTo(player.pos.x, player.pos.z, n.x, n.z);
-    hitNode(n);
-    if (!player.heldItem && app.time > (app.hintT || 0)) {
-      app.hintT = app.time + 6;
-      toast('👋 맨손 채집은 느려요! 🪨 돌이나 🪓 돌도끼를 들고 캐 보세요', 1.6);
-    }
+    hitNode(n); // 20261226a: 맨손이면 hitNode가 0 대미지로 막고 안내 토스트를 띄운다
     return true;
   }
   if (hit.kind === 'pickup') {
@@ -3008,8 +3045,7 @@ function loadWorld(saved = null) {
     if (p.inv) for (const k of Object.keys(p.inv)) { if (isFinite(p.inv[k])) player.inv[k] = Math.max(0, Math.round(p.inv[k])); }
     player.equip = { helm: null, chest: null, boots: null, pack: null };
     if (d.equip) for (const s of ['helm', 'chest', 'boots', 'pack']) { const id = d.equip[s]; if (id && ITEMS[id]) player.equip[s] = id; }
-    player.hotbar = Array.isArray(d.hotbar) ? d.hotbar.slice(0, 7).map((id) => (id && ITEMS[id] ? id : null)) : [...DEFAULT_HOTBAR];
-    while (player.hotbar.length < 7) player.hotbar.push(null);
+    player.hotbar = sanitizeHotbar(Array.isArray(p.hotbar) ? p.hotbar : d.hotbar); // 20261226a: serializeWorld는 player.hotbar에 저장한다 — 실제로 복원되도록 수정
     renderHotbar();
     refreshEquipVisual();
     player.swim = heightAt(px, pz) < WORLD.waterY - 0.85;
@@ -3101,7 +3137,7 @@ function newWorld() {
   applySpawnToWorld(sp);
   player.inv = { ...START_INV };
   player.equip = { helm: null, chest: null, boots: null, pack: null };
-  player.hotbar = [...DEFAULT_HOTBAR];
+  player.hotbar = [...INITIAL_HOTBAR];
   renderHotbar(); refreshEquipVisual();
   player.hp = player.maxHp; player.heldItem = null;
   if (explorer && explorer.setHeldItem) explorer.setHeldItem(null);
@@ -3512,6 +3548,35 @@ window.__dino = {
           && rowBtns <= 1 && !!document.getElementById('ride-bar') && !!document.getElementById('btn-craft') && !!dom.craftPanel,
           `actionsBtns=${rowBtns} rideBar=${!!dom.rideBar} craftBtn=${!!dom.btnCraft} craftPanel=${!!dom.craftPanel}`);
       }
+      // 0a-2) 20261226a: 새 게임 시작 직후 핫바에는 🪨 돌 1개 슬롯만 깔끔하게 (0개 아이템 아이콘 없음) + 새 아이템 자동 추가
+      {
+        debug.newWorld();
+        tick(1 / 60, true);
+        const hb = document.getElementById('hotbar');
+        const slots = hb ? [...hb.querySelectorAll('.hb-slot')] : [];
+        const items = slots.map((s) => s.dataset.item);
+        const s0 = slots[0];
+        const num0 = s0 ? s0.querySelector('.hb-num').textContent : '-';
+        const ico0 = s0 ? s0.querySelector('.hb-ico').textContent : '-';
+        const hotbarArrOk = Array.isArray(player.hotbar) && player.hotbar.length === 1 && player.hotbar[0] === 'stone';
+        const domOk = slots.length === 1 && items[0] === 'stone' && ico0 === '🪨' && num0 === '1' && !s0.classList.contains('zero');
+        const invOk = player.inv.stone === 1 && !player.inv.meat && !player.inv.fish && !player.inv.plant && !player.inv.wood && START_INV.stone === 1
+          && START_INV.meat === 0 && START_INV.fish === 0 && START_INV.plant === 0 && START_INV.wood === 0;
+        chk('start-hotbar-only-stone', hotbarArrOk && domOk && invOk,
+          `hotbar=${JSON.stringify(player.hotbar)} slots=[${items.join(',')}] ico=${ico0} num=${num0} inv=${JSON.stringify(player.inv)}`);
+        // 처음 얻는 아이템은 빈 자리(최대 7칸)에 자동으로 올라가고, 이미 올라간 아이템은 중복 추가하지 않는다. 7칸이 다 차면 자동 추가는 멈춘다
+        const invKeepA = { ...player.inv }, hbKeepA = [...player.hotbar];
+        const autoPlant = addInv('plant', 1);
+        const plantSlot = dom.hotbar && dom.hotbar.querySelector('.hb-slot[data-item="plant"]');
+        const autoOk = autoPlant && player.hotbar.join() === 'stone,plant' && !!plantSlot && plantSlot.querySelector('.hb-num').textContent === '1';
+        addInv('stone', 1);
+        const noDupOk = player.hotbar.filter((x) => x === 'stone').length === 1 && player.hotbar.length === 2;
+        player.hotbar = ['stone', 'wood', 'hide', 'fiber', 'flint', 'iron', 'crystal'];
+        addInv('bone', 1);
+        const fullStop = player.hotbar.length === 7 && !player.hotbar.includes('bone') && player.inv.bone === 1;
+        player.inv = invKeepA; player.hotbar = hbKeepA; renderHotbar();
+        chk('hotbar-auto-add', autoOk && noDupOk && fullStop, `autoPlant=${autoOk} noDup=${noDupOk} fullStop=${fullStop} hotbar=${player.hotbar.join(',')}`);
+      }
       {
         // 소지 자원·도구는 상단 칩이 아니라 화면 맨 아래 가운데 핫바에 있어야 한다
         const hb = document.getElementById('hotbar');
@@ -3524,22 +3589,25 @@ window.__dino = {
         const inTopLeft = !!(tl && hb && tl.contains(hb));
         const centered = Math.abs((r.left + r.right) / 2 - innerWidth / 2) < 8;
         const atBottom = r.bottom <= innerHeight + 0.5 && r.bottom > innerHeight - 70 && r.top > innerHeight * 0.72;
-        chk('hotbar-bottom', !!hb && slots.length >= 6 && !inTopLeft && centered && atBottom && !ov(r, rj) && !ov(r, rs) && !document.getElementById('res-chip'),
+        chk('hotbar-bottom', !!hb && slots.length >= 1 && !inTopLeft && centered && atBottom && !ov(r, rj) && !ov(r, rs) && !document.getElementById('res-chip'),
           `slots=${slots.length} center=${centered} bottom=${atBottom} joyOv=${ov(r, rj)} sprOv=${ov(r, rs)} rect=${r.left | 0},${r.top | 0},${r.right | 0},${r.bottom | 0} vp=${innerWidth}x${innerHeight}`);
       }
       // 0c) 20261218b: 핫바 슬롯 탭 → 선택 강조 + 오른손에 3D 아이템 들기, 재탭 → 해제, 0개 슬롯 → 가벼운 토스트
       {
         const hb = document.getElementById('hotbar');
-        const stoneSlot = hb && hb.querySelector('.hb-slot[data-item="stone"]');
-        const meatSlot = hb && hb.querySelector('.hb-slot[data-item="meat"]');
-        const woodSlot = hb && hb.querySelector('.hb-slot[data-item="wood"]');
-        const keepInv = { ...player.inv }, keepCraft = { ...app.craft }, keepHeld = player.heldItem;
+        const keepInv = { ...player.inv }, keepCraft = { ...app.craft }, keepHeld = player.heldItem, keepHotbar = [...player.hotbar];
+        // 20261226a: 시작 핫바는 돌 1개뿐 → 여러 슬롯 들기/내려놓기 검증 동안만 3칸으로 구성
         player.inv.stone = Math.max(1, player.inv.stone || 0);
         player.inv.meat = Math.max(1, player.inv.meat || 0);
         player.inv.wood = 0;
+        player.hotbar = ['stone', 'meat', 'wood'];
         app.craft = { ...app.craft };
         player.heldItem = null;
+        renderHotbar();
         updateInvHUD();
+        const stoneSlot = hb.querySelector('.hb-slot[data-item="stone"]');
+        const meatSlot = hb.querySelector('.hb-slot[data-item="meat"]');
+        const woodSlot = hb.querySelector('.hb-slot[data-item="wood"]');
         const heldMesh = (k) => {
           const m = explorer && explorer.heldMeshes && explorer.heldMeshes[k];
           return !!(m && m.visible && m.children.length > 0);
@@ -3562,6 +3630,7 @@ window.__dino = {
         const emptyToast = !!woodSlot && /보유한 아이템이 없어요/.test(dom.toast.textContent)
           && player.heldItem === null && !woodSlot.classList.contains('active');
         player.inv = { ...keepInv }; app.craft = { ...keepCraft }; player.heldItem = keepHeld;
+        player.hotbar = keepHotbar; renderHotbar();
         updateInvHUD();
         chk('hotbar-equip-3d', eqStone && swapMeat && release && emptyToast && handAttached,
           `stone=${eqStone} swapMeat=${swapMeat} release=${release} emptyToast=${emptyToast} attached=${handAttached} toast=${dom.toast.textContent}`);
@@ -3685,7 +3754,8 @@ window.__dino = {
         const st0 = player.inv.stone;
         if (st) { debug.teleport(st.x, st.z, 0); tick(1 / 60, true); }
         chk('stone-pickup', !!st && player.inv.stone > st0, `stone ${st0}→${player.inv.stone} (${st ? 'found' : 'none'})`);
-        // 나무 부수기 — 사거리 안에서 hitNode 반복
+        // 나무 부수기 — 사거리 안에서 hitNode 반복 (20261226a: 맨손으로는 캘 수 없어 돌을 들고 캔다)
+        player.heldItem = 'stone'; syncHeldItem();
         const tree = nodes.find((n) => n.kind === 'tree' && n.alive);
         let brokeTree = false, wood0 = player.inv.wood, hits = 0;
         if (tree) {
@@ -3703,6 +3773,36 @@ window.__dino = {
           brokeRock = !rock.alive;
         }
         chk('rock-breakable', !!rock && brokeRock && player.inv.stone > stone0, `stone ${stone0}→${player.inv.stone}`);
+        // 20261226a: 맨손으로는 나무·바위를 캐지 못한다 (0 대미지 · 안내 토스트 · 연속 탭 쿨다운) — 돌을 들면 정상 채집
+        {
+          const hn = nodes.find((n) => n.alive && n.kind === 'tree' && n.starter) || nodes.find((n) => n.alive && n.kind === 'tree');
+          const keepHeldH = player.heldItem;
+          let emptyBlocked = false, toastOk = false, coolOk = false, stoneWorks = false, info = 'no-node';
+          if (hn) {
+            debug.teleport(hn.x + 1.5, hn.z + 1.5, 0);
+            tick(1 / 30, true);
+            player.heldItem = null; syncHeldItem();
+            app.nodeDenyT = 0;
+            const hp0 = hn.hp;
+            const retEmpty = hitNode(hn);
+            const msg = dom.toast.textContent;
+            const denyAt = app.nodeDenyT;
+            emptyBlocked = retEmpty === false && hn.hp === hp0 && hn.alive === true && nodeDamage() === 0;
+            toastOk = /맨손으로는 못 캐!/.test(msg) && /돌이나 도끼를 들고 탭해 줘/.test(msg);
+            // 연속 탭: 쿨다운 동안 토스트·쿨다운 시각이 갱신되지 않고 대미지도 0 유지
+            hitNode(hn); hitNode(hn);
+            coolOk = app.nodeDenyT === denyAt && hn.hp === hp0;
+            // 🪨 돌을 들면 같은 노드가 정상적으로 깎인다
+            player.heldItem = 'stone'; syncHeldItem();
+            const dmgStone = nodeDamage();
+            const retStone = hitNode(hn);
+            stoneWorks = retStone === true && dmgStone > 0 && hn.hp === Math.max(0, hp0 - dmgStone);
+            info = `emptyRet=${retEmpty} hp ${hp0}→${hn.hp} denyAt=${denyAt.toFixed(2)} toast=${msg} cool=${coolOk} stoneDmg=${dmgStone} retStone=${retStone}`;
+            if (!hn.alive) { hn.alive = true; hn.hp = hn.maxHp; hn.respawnT = 0; hn.shakeT = 0; hn.group.visible = true; hn.group.rotation.z = 0; }
+          }
+          player.heldItem = keepHeldH; syncHeldItem();
+          chk('empty-hand-no-harvest', !!hn && emptyBlocked && toastOk && coolOk && stoneWorks, info);
+        }
         // 제작 재료를 채우고 안장 제작
         player.inv.wood = Math.max(player.inv.wood, 6);
         player.inv.stone = Math.max(player.inv.stone, 6);
@@ -3720,10 +3820,10 @@ window.__dino = {
 
       // 4b-2) 20261225b: 장애물(나무·바위) 충돌 차단 — 중심으로 계속 이동해도 반경 안으로 못 들어가고, 채집으로 부순 뒤에는 통과
       {
-        const n = nodes.find((x) => x.alive && x.kind === 'tree' && x.starter && x.colR > 0)
-          || nodes.find((x) => x.alive && x.colR > 0);
+        // 20261226a: 랜덤 스폰(밀집 정글 등)에서는 고른 노드 주변에 빈 접근로가 없을 수 있어, 접근 가능한 노드를 몇 개까지 시도한다
+        const cands = [...nodes.filter((x) => x.alive && x.kind === 'tree' && x.starter && x.colR > 0), ...nodes.filter((x) => x.alive && x.colR > 0 && !(x.kind === 'tree' && x.starter))].slice(0, 8);
         let blockOk = false, breakOk = false, passOk = false, info = 'no-node';
-        if (n) {
+        for (const n of cands) {
           const PR = walkCollR; // 플레이어 충돌 반경 0.45
           const rr = n.colR + PR;
           const D = rr + 2.4;
@@ -3780,6 +3880,7 @@ window.__dino = {
             const reBlocked = !isFreeSpot(n.x, n.z, PR);
             blockOk = blockOk && breakOk && reBlocked;
             info = `node=${n.kind} colR=${n.colR.toFixed(2)} rr=${rr.toFixed(2)} endD=${endD.toFixed(2)} minD=${minD.toFixed(2)} pressed=${pressed} hits=${hits} freed=${freed} crossed=${crossed} throughD=${throughD.toFixed(2)} reBlocked=${reBlocked} colliders=${world.colliders.length} static=${collStaticCount}`;
+            break;
           } else info = 'no-clear-approach';
         }
         chk('obstacle-collision-block', blockOk && passOk, info);
@@ -3792,13 +3893,13 @@ window.__dino = {
         const armorN = ids.filter((id) => ITEMS[id].cat === 'armor').length;
         const packN = ids.filter((id) => ITEMS[id].cat === 'pack').length;
         chk('items-36-plus', ids.length >= 36 && cats.size === 6 && armorN >= 6 && packN >= 3, `items=${ids.length} cats=${[...cats].join(',')} armor=${armorN} pack=${packN}`);
-        // 도구별 채집 위력: 맨손 < 돌 < 돌도끼 < 철도끼
+        // 도구별 채집 위력: 맨손 0(못 캠) < 돌 < 돌도끼 < 철도끼
         player.heldItem = null; const dEmpty = nodeDamage();
         player.heldItem = 'stone'; const dStone = nodeDamage();
         player.heldItem = 'axe'; const dAxe = nodeDamage();
         player.heldItem = 'iron_axe'; const dIron = nodeDamage();
         player.heldItem = null; syncHeldItem();
-        chk('tool-node-tier', dEmpty < dStone && dStone < dAxe && dAxe < dIron, `empty=${dEmpty} stone=${dStone} axe=${dAxe} iron=${dIron}`);
+        chk('tool-node-tier', dEmpty === 0 && dEmpty < dStone && dStone < dAxe && dAxe < dIron, `empty=${dEmpty} stone=${dStone} axe=${dAxe} iron=${dIron}`);
         // 방어구 장착 → 방어력 합산 + 실제 받는 피해 감소 + 배낭 한도 증가
         const saveEquip = { ...player.equip }, saveInv = { ...player.inv };
         player.equip = { helm: null, chest: null, boots: null, pack: null };
@@ -4158,6 +4259,7 @@ window.__dino = {
         const sp0 = { x: app.spawn.x, z: app.spawn.z };
         player.inv.meat = 37; player.inv.fish = 21; player.inv.plant = 33; player.inv.wood = 14; player.inv.stone = 9;
         app.craft.saddle = 2; app.craft.axe = 1;
+        player.hotbar = ['stone', 'wood', 'meat']; renderHotbar(); // 20261226a: 핫바 저장·복원 확인용
         player.heldItem = 'meat'; syncHeldItem();
         const comp = debug.addCompanion('raptor', sp0.x + 4, sp0.z + 8);
         comp.level = 3; comp.xp = 12; comp.saddled = true; comp.mode = 'stay';
@@ -4171,7 +4273,8 @@ window.__dino = {
         const didSave = saveWorld('selftest');
         const entryOk = !!dom.btnWorld && !dom.btnWorld.disabled && /공룡 1마리/.test(dom.worldNote.textContent) && /저장/.test(dom.worldNote.textContent);
         const raw = readSave();
-        const rawOk = !!raw && raw.party.length === 1 && raw.player.inv.meat === 37 && raw.player.heldItem === 'meat' && raw.spawn.x === sp0.x && raw.boat && isFinite(raw.boat.x);
+        const rawOk = !!raw && raw.party.length === 1 && raw.player.inv.meat === 37 && raw.player.heldItem === 'meat' && raw.spawn.x === sp0.x && raw.boat && isFinite(raw.boat.x)
+          && JSON.stringify(raw.player.hotbar) === JSON.stringify(['stone', 'wood', 'meat']);
         // 상태 망가뜨리기
         player.inv.meat = 0; player.inv.wood = 0; app.craft.saddle = 0; app.craft.axe = 0; player.hp = 10;
         player.heldItem = null; syncHeldItem();
@@ -4185,10 +4288,14 @@ window.__dino = {
         const invOk = player.inv.meat === 37 && player.inv.fish === 21 && player.inv.plant === 33 && player.inv.wood === 14 && player.inv.stone === 9;
         const craftOk = app.craft.saddle === 2 && app.craft.axe === 1;
         const heldOk = player.heldItem === 'meat' && explorer.heldKind === 'meat' && explorer.heldGroup.visible;
+        const hotbarOk = JSON.stringify(player.hotbar) === JSON.stringify(['stone', 'wood', 'meat'])
+          && dom.hotbar.querySelectorAll('.hb-slot').length === 3
+          && (dom.hotbar.querySelector('.hb-slot[data-item="wood"] .hb-num') || {}).textContent === '14'
+          && (dom.hotbar.querySelector('.hb-slot[data-item="meat"] .hb-num') || {}).textContent === '37';
         const spawnOk2 = Math.hypot(app.spawn.x - sp0.x, app.spawn.z - sp0.z) < 0.01;
         const compOk = party.length === 1 && !!ep && ep.sp.id === 'raptor' && ep.level === 3 && ep.xp === 12 && ep.saddled === true && ep.mode === 'stay' && Math.abs(ep.hp - keepHp) <= 1;
-        chk('world-save-load', didSave && entryOk && rawOk && posOk && invOk && craftOk && heldOk && player.hp === 77 && spawnOk2 && compOk,
-          `save=${didSave} entry=${entryOk} raw=${rawOk} load=${didLoad} pos=${posOk} inv=${invOk} craft=${craftOk} held=${heldOk} hp=${player.hp} spawn=${spawnOk2} party=${party.length} comp=${compOk}${ep ? ` (${ep.sp.id} lv${ep.level} xp${ep.xp} hp${ep.hp}/${ep.maxHp} sad=${ep.saddled} mode=${ep.mode})` : ''}`);
+        chk('world-save-load', didSave && entryOk && rawOk && posOk && invOk && craftOk && heldOk && hotbarOk && player.hp === 77 && spawnOk2 && compOk,
+          `save=${didSave} entry=${entryOk} raw=${rawOk} load=${didLoad} pos=${posOk} inv=${invOk} craft=${craftOk} held=${heldOk} hotbar=${hotbarOk} hp=${player.hp} spawn=${spawnOk2} party=${party.length} comp=${compOk}${ep ? ` (${ep.sp.id} lv${ep.level} xp${ep.xp} hp${ep.hp}/${ep.maxHp} sad=${ep.saddled} mode=${ep.mode})` : ''}`);
         // 탑승 중 저장 → 이어하기: 플레이어가 탑승한 공룡이 있던 자리 옆으로 복원되는지
         if (ep) {
           ep.saddled = true; ep.mode = 'stay';
