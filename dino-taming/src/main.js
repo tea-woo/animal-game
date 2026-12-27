@@ -1,17 +1,17 @@
 // DINO TAMER — 메인 게임 루프 (탐험·채집·길들이기·탑승·스킬·성격 AI·바이옴·해양)
-import THREE from './three.js?v=20261226g';
-import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261226g';
+import THREE from './three.js?v=20261227a';
+import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261227a';
 import {
   buildWorld, heightAt, biomeAt, WORLD, BIOMES, isDeepWater, riverDist, RIVER,
   makeCarrot, makeCabbage, makePumpkin, makeBerryBush, makeFernShoot, makeAvocado,
   makePine, makeBroadleaf, makePalm, makeDeadTree, makeRock, makeDinoEggNest, makeHybridEgg, makeWorkbench,
-} from './world.js?v=20261226g';
-import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261226g';
-import { buildDino } from './dinomodels.js?v=20261226g';
-import { buildExplorer, installZoomGuards } from './player.js?v=20261226g';
-import { Sfx } from './audio.js?v=20261226g';
-import { heartTexture, glowTexture } from './textures.js?v=20261226g';
-import { Net, BROKERS, TOPIC_ROOT, makeRoomCode, sanitizeRoom, isValidRoom, sanitizeName, roomFromUrl, inviteLink, colorForId, PEER_COLORS, APP_VERSION, NAME_MAX } from './net.js?v=20261226g';
+} from './world.js?v=20261227a';
+import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261227a';
+import { buildDino } from './dinomodels.js?v=20261227a';
+import { buildExplorer, installZoomGuards } from './player.js?v=20261227a';
+import { Sfx } from './audio.js?v=20261227a';
+import { heartTexture, glowTexture } from './textures.js?v=20261227a';
+import { Net, BROKERS, TOPIC_ROOT, makeRoomCode, sanitizeRoom, isValidRoom, sanitizeName, roomFromUrl, inviteLink, colorForId, PEER_COLORS, APP_VERSION, NAME_MAX } from './net.js?v=20261227a';
 
 /* ── 전역 상태 ───────────────────────────────────────── */
 let renderer, scene, camera, world, sfx, explorer;
@@ -4274,7 +4274,7 @@ function bindEvents() {
   document.addEventListener('gestureend', prevent, { passive: false });
   document.addEventListener('dblclick', prevent, { passive: false });
   document.addEventListener('contextmenu', prevent, { passive: false });
-  // 20261226g: 📜 모달 안의 스크롤 영역에서 시작한 손가락 드래그는 preventDefault 하지 않는다.
+  // 20261227a: 📜 모달 안의 스크롤 영역에서 시작한 손가락 드래그는 preventDefault 하지 않는다.
   //   (기존에는 #party-body·#start·#multi-panel만 통과시켜서 #craft-list·#bag-list·#incubator-list·.ip-box 안 터치 스크롤이 통째로 막혔다)
   //   여러 손가락(핀치)과 게임 화면(#scene·HUD) 드래그는 그대로 차단한다.
   const TOUCH_SCROLL_SEL = '#party-body, #start, #multi-panel, #craft-list, #bag-list, #incubator-list, .ip-box, .multi-body';
@@ -6610,7 +6610,7 @@ window.__dino = {
           && nearUnlockOk && nearCraftOk && tapHitOk && tapUnlockOk && tapCraftOk && saveOk && restoreOk && legacyOk && netSendOk && netRecvOk, infoW);
       }
       {
-        // 13c-3) 20261226g: 📜 제작·가방·인큐베이터 패널 안 목록 스크롤
+        // 13c-3) 20261227a: 📜 제작·가방·인큐베이터 패널 안 목록 스크롤
         //   — 전역 touchmove 차단 리스너가 모달 내부 스크롤을 defaultPrevented 하지 않고, 스크롤 컨테이너의 touch-action이 none이 아니며,
         //     잠금/해금 제작 탭에서 목록이 실제로 맨 아래 레시피 카드까지 내려간다 (sticky 배너 제거로 배너가 목록을 가리지 않음)
         debug.newWorld(); tick(1 / 60, true);
@@ -6838,7 +6838,7 @@ window.__dino = {
           const onlineUi = net.status === 'online' && net.connected === true && dom.multiStatus.textContent === `방 ${roomCode} · 1명 접속`
             && dom.multiDot.classList.contains('online') && dom.btnMultiHud.classList.contains('live');
           link = dom.multiLink.value || '';
-          const linkOk = link.includes(`v=${APP_VERSION}`) && link.includes(`room=${roomCode}`) && link === inviteLink(roomCode) && /^https?:\/\//.test(link); // 20261226g: 버전 문자열 하드코딩 제거 — APP_VERSION을 따라간다
+          const linkOk = link.includes(`v=${APP_VERSION}`) && link.includes(`room=${roomCode}`) && link === inviteLink(roomCode) && /^https?:\/\//.test(link); // 20261227a: 버전 문자열 하드코딩 제거 — APP_VERSION을 따라간다
           const copyBtnOk = !!dom.multiCopy && /링크 복사/.test(dom.multiCopy.textContent);
           const roomOk = codeShape && connectingUi && onlineUi && linkOk && copyBtnOk && net.name === '테스터';
           // 4) 같은 방에 친구가 들어온 상황(실제 MQTT PUBLISH 패킷을 소켓에 전달) → 2명 접속 · 배지 2 · 참가자 칩

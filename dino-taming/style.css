@@ -284,7 +284,7 @@ button { font-family: inherit; color: inherit; }
 .craft-tip { padding: 2px 14px 14px; margin: 0; font-size: 11px; line-height: 1.5; color: rgba(255, 255, 255, 0.62); }
 /* ── 20261226f: 🔨 설치형 제작대 — 제작 패널 배너·잠금 행 ─────────── */
 .wb-banner {
-  /* 20261226g: position: sticky → 일반 상단 카드. 목록과 함께 스크롤돼 화면을 반만 차지하지 않는다 (제작대 잠금 배너가 리스트 영역을 가리던 문제) */
+  /* 20261227a: position: sticky → 일반 상단 카드. 목록과 함께 스크롤돼 화면을 반만 차지하지 않는다 (제작대 잠금 배너가 리스트 영역을 가리던 문제) */
   position: relative;
   margin: 0 0 8px; padding: 8px 10px; border-radius: 13px;
   border: 1px solid rgba(255, 255, 255, 0.14); background: linear-gradient(180deg, #1b2a1c, #16231a);
@@ -779,7 +779,7 @@ button { font-family: inherit; color: inherit; }
 .bag-selbar .bsb-hint { font-size: 11px; color: rgba(255, 255, 255, 0.68); line-height: 1.4; }
 .bag-empty { padding: 12px; text-align: center; font-size: 12px; color: #d8d2bc; opacity: 0.85; }
 @media (orientation: landscape) and (max-height: 520px) {
-  /* 20261226g: 가로 모드(844×390)에서는 제작대 안내 배너가 목록 높이(235px)의 절반을 넘게 차지하지 않도록 한 줄 머리글 + 컴팩트 */
+  /* 20261227a: 가로 모드(844×390)에서는 제작대 안내 배너가 목록 높이(235px)의 절반을 넘게 차지하지 않도록 한 줄 머리글 + 컴팩트 */
   .wb-banner { margin: 0 0 6px; padding: 6px 8px; gap: 4px; border-radius: 11px; }
   .wb-banner .wb-head { flex-direction: row; align-items: baseline; gap: 8px; flex-wrap: wrap; }
   .wb-banner .wb-head b { font-size: 12px; white-space: nowrap; }
