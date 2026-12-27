@@ -1,17 +1,17 @@
 // DINO TAMER — 메인 게임 루프 (탐험·채집·길들이기·탑승·스킬·성격 AI·바이옴·해양)
-import THREE from './three.js?v=20261227a';
-import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261227a';
+import THREE from './three.js?v=20261227b';
+import { clamp, lerp, damp, dampAngle, angleDiff, rand, randInt, pick, TAU, smoothstep, mulberry32 } from './util.js?v=20261227b';
 import {
   buildWorld, heightAt, biomeAt, WORLD, BIOMES, isDeepWater, riverDist, RIVER,
   makeCarrot, makeCabbage, makePumpkin, makeBerryBush, makeFernShoot, makeAvocado,
   makePine, makeBroadleaf, makePalm, makeDeadTree, makeRock, makeDinoEggNest, makeHybridEgg, makeWorkbench,
-} from './world.js?v=20261227a';
-import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261227a';
-import { buildDino } from './dinomodels.js?v=20261227a';
-import { buildExplorer, installZoomGuards } from './player.js?v=20261227a';
-import { Sfx } from './audio.js?v=20261227a';
-import { heartTexture, glowTexture } from './textures.js?v=20261227a';
-import { Net, BROKERS, TOPIC_ROOT, makeRoomCode, sanitizeRoom, isValidRoom, sanitizeName, roomFromUrl, inviteLink, colorForId, PEER_COLORS, APP_VERSION, NAME_MAX } from './net.js?v=20261227a';
+} from './world.js?v=20261227b';
+import { SPECIES, SPECIES_LIST, TEMPERS, FOODS } from './species.js?v=20261227b';
+import { buildDino } from './dinomodels.js?v=20261227b';
+import { buildExplorer, installZoomGuards } from './player.js?v=20261227b';
+import { Sfx } from './audio.js?v=20261227b';
+import { heartTexture, glowTexture } from './textures.js?v=20261227b';
+import { Net, BROKERS, TOPIC_ROOT, makeRoomCode, sanitizeRoom, isValidRoom, sanitizeName, roomFromUrl, inviteLink, colorForId, PEER_COLORS, APP_VERSION, NAME_MAX } from './net.js?v=20261227b';
 
 /* ── 전역 상태 ───────────────────────────────────────── */
 let renderer, scene, camera, world, sfx, explorer;
@@ -28,7 +28,8 @@ const app = {
 };
 // 20261226f: 시작 인벤토리 — 🪨 바위(starter_rock) 1개만. 돌(stone)은 전리품 제작 재료라 0개로 시작한다 (먹이·목재·기타 자원 전부 0개)
 const START_INV = { meat: 0, fish: 0, plant: 0, wood: 0, stone: 0, starter_rock: 1 };
-// 20261226f: 🪨 바위(starter_rock) — 시작 전용 기본 채집 도구. 영구 1개 고정(더 못 얻음·소비/버리기 불가), 돌(stone)과 완전히 다른 아이템
+// 20261226f: 🪨 바위(starter_rock) — 시작 전용 기본 도구. 영구 1개 고정(더 못 얻음·소비/버리기 불가), 돌(stone)과 완전히 다른 아이템
+// 20261227b: 나무·바위 캐기 + 야생 공룡 약화 타격(14)까지 가능한 기본 도구
 const STARTER_ROCK = 'starter_rock';
 // 20261226a: 시작 핫바에는 🪨 바위 1칸만 — 0개 아이템이 회색으로 깔리지 않는다. 새로 얻는 아이템은 빈 자리(최대 7칸)에 자동으로 올라간다
 const HOTBAR_MAX = 7;
@@ -785,8 +786,9 @@ const ITEMS = {
   plant_kibble: { name: '초식 특제 사료', icon: '🥗', cat: 'food', use: '초식 공룡 길들이기·레벨업 (들고 공룡 탭)', recipe: { cost: { plant: 3, fiber: 1 } } },
   fish_kibble: { name: '생선 특제 사료', icon: '🍣', cat: 'food', use: '어식 공룡 길들이기·레벨업 (들고 공룡 탭)', recipe: { cost: { fish: 2, fiber: 1 } } },
   // 도구·무기 (10)
-  // 20261226f: 🪨 바위 — 시작 전용 기본 채집 도구. 영구 1개 고정(더 못 얻음), 나무·바위를 캐는 도구이고 제작 재료가 아니다. 전리품 '돌(stone)'과 완전히 별개
-  starter_rock: { name: '바위', icon: '🪨', cat: 'tool', use: '시작 기본 바위 — 영구 1개 고정, 나무·바위를 캐는 도구(제작 재료 아님)' },
+  // 20261226f: 🪨 바위 — 시작 전용 기본 도구. 영구 1개 고정(더 못 얻음·버리기 불가), 제작 재료가 아니다. 전리품 '돌(stone)'과 완전히 별개
+  // 20261227b: 나무·바위를 캐고 야생 공룡을 때려 약화시키는 기본 도구(공격력 14 · 초반 약화·길들이기용)
+  starter_rock: { name: '바위', icon: '🪨', cat: 'tool', use: '시작 기본 바위 — 영구 1개 고정, 나무·바위를 캐고 공룡을 때려 약화시키는 기본 도구(제작 재료 아님)' },
   axe: { name: '돌도끼', icon: '🪓', cat: 'tool', use: '채집·공격 최강 (나무·바위 +1 보너스, 공룡 약화)', recipe: { cost: { wood: 2, stone: 3 } }, once: true, tool: 2.8 },
   wood_spear: { name: '나무 창', icon: '🔱', cat: 'tool', use: '공룡 약화용 전투 무기', recipe: { cost: { wood: 3, fiber: 1 } }, tool: 1.6 },
   stone_spear: { name: '돌 창', icon: '🗡️', cat: 'tool', use: '공룡 약화·사냥 강화 창', recipe: { cost: { wood: 2, stone: 2, fiber: 1 } }, tool: 2.1 },
@@ -824,9 +826,10 @@ const ITEMS = {
   leather_boots: { name: '가죽 부츠', icon: '🥾', cat: 'armor', slot: 'boots', defense: 2, bench: true, use: '방어력 +2', recipe: { cost: { hide: 2, fiber: 1 } } },
   iron_boots: { name: '철 부츠', icon: '⛸️', cat: 'armor', slot: 'boots', defense: 5, bench: true, use: '방어력 +5', recipe: { cost: { iron: 2, hide: 1 } } },
   // 배낭 (3)
-  small_pack: { name: '작은 가죽 배낭', icon: '🎒', cat: 'pack', pack: 20, bench: true, use: '가방 한도 +20', recipe: { cost: { hide: 2, fiber: 2 } } },
-  explorer_pack: { name: '탐험가 배낭', icon: '🧳', cat: 'pack', pack: 40, bench: true, use: '가방 한도 +40', recipe: { cost: { hide: 3, fiber: 3, iron: 1 } } },
-  mega_pack: { name: '쥬라기 대형 배낭', icon: '🎒', cat: 'pack', pack: 80, bench: true, use: '가방 한도 +80', recipe: { cost: { hide: 4, iron: 2, crystal: 1 } } },
+  // 20261227b: 기본 가방 60에 맞춰 배낭 보너스 상향 — +30/+60/+100 ⇒ 90/120/160
+  small_pack: { name: '작은 가죽 배낭', icon: '🎒', cat: 'pack', pack: 30, bench: true, use: '가방 한도 +30', recipe: { cost: { hide: 2, fiber: 2 } } },
+  explorer_pack: { name: '탐험가 배낭', icon: '🧳', cat: 'pack', pack: 60, bench: true, use: '가방 한도 +60', recipe: { cost: { hide: 3, fiber: 3, iron: 1 } } },
+  mega_pack: { name: '쥬라기 대형 배낭', icon: '🎒', cat: 'pack', pack: 100, bench: true, use: '가방 한도 +100', recipe: { cost: { hide: 4, iron: 2, crystal: 1 } } },
 };
 /* ── 20261226c: 고유 혈청 51종 자동 등록 — 모든 비-하이브리드 공룡은 자기 이름의 혈청을 가진다 ──
    serum_<종> / "${sp.name} 혈청" · 예외: rex→serum_rex '티렉스 혈청', raptor→serum_raptor '랩터 혈청', carnotaurus→serum_carno '카르노타우루스 혈청'
@@ -857,7 +860,8 @@ for (const sp of SPECIES_LIST) {
 const OTHER_SERUMS = SERUM_IDS.filter((id) => id !== 'serum_rex');
 const CAT_LABEL = { res: '🪨 자원·소재', food: '🍖 먹이·약', tool: '🛠️ 도구·무기', armor: '🛡️ 방어구', pack: '🎒 배낭', special: '✨ 안장·특수·유전' };
 const CAT_ORDER = ['res', 'food', 'tool', 'armor', 'pack', 'special'];
-const BASE_BAG = 30;
+// 20261227b: 🎒 기본 인벤토리 용량 30 → 60 (2배 확대). 배낭 착용 시 90 / 120 / 160
+const BASE_BAG = 60;
 const RES_NAME = { wood: '🪵 목재', stone: '🪨 돌', plant: '🥬 채소', meat: '🥩 고기', fish: '🐟 생선', hide: '🟫 가죽', bone: '🦴 뼈', fiber: '🧵 섬유', flint: '🔺 부싯돌', iron: '⚙️ 철광석', crystal: '💎 크리스탈', amber: '🟠 호박석', obsidian: '⬛ 흑요석', feather: '🪶 깃털', claw: '🦷 이빨·발톱' };
 const RECIPES = Object.entries(ITEMS).filter(([, it]) => it.recipe).map(([id, it]) => ({ id, icon: it.icon, name: it.name, desc: it.use, cost: it.recipe.cost, once: !!it.once, cat: it.cat, bench: !!it.bench }));
 function invCount(id) { if (id === 'saddle') return app.craft.saddle || 0; if (id === 'axe') return app.craft.axe || 0; if (id === 'incubator') return app.craft.incubator || 0; return player.inv[id] || 0; }
@@ -1068,7 +1072,7 @@ function renderCraft() {
   });
 }
 /* ── 20261226f: 🎒 가방·장비 탭 — 마인크래프트풍 5열 칸 그리드 + 오른쪽 세로 장비 5칸 ──────────────
-   왼쪽: 정사각형 슬롯 그리드(5열, 가방 용량에 맞춰 행 자동 증가 · 최소 25칸 ≥ 22칸). 칸 탭 → 선택 강조 + 아래 선택 아이템 바
+   왼쪽: 정사각형 슬롯 그리드(5열, 가방 용량에 맞춰 행 자동 증가 · 최소 30칸 ≥ 22칸 · 20261227b 기본 60칸=12행). 칸 탭 → 선택 강조 + 아래 선택 아이템 바
    오른쪽: 세로 1열 장비 슬롯 5칸 — 투구(helm) · 갑옷(chest) · 바지(legs = 준비 중 표시) · 부츠(boots) · 배낭/방패(pack) */
 const BAG_EQ_SLOTS = [
   ['helm', '투구', '<path d="M4 12a8 8 0 0 1 16 0v4h-4v-3h-2v3H10v-3H8v3H4z"/>'],
@@ -1077,7 +1081,8 @@ const BAG_EQ_SLOTS = [
   ['boots', '부츠', '<path d="M5 5h4v11h2v3H5z M13 5h4v11h2v3h-6z"/>'],
   ['pack', '배낭', '<path d="M12 3l7 3v5c0 5-3.5 8-7 10-3.5-2-7-5-7-10V6z"/>'],
 ];
-function bagSlotCount() { return Math.max(25, Math.ceil(Math.max(bagCap(), 22) / 5) * 5); }
+// 20261227b: 5열 그리드 칸 수 = max(30, ceil(용량/5)×5) — 기본 60칸이면 12행 × 5열 = 60칸
+function bagSlotCount() { return Math.max(30, Math.ceil(Math.max(bagCap(), 22) / 5) * 5); }
 function renderBag() {
   if (dom.craftList) dom.craftList.classList.add('hidden');
   if (!dom.bagList) return;
@@ -1122,7 +1127,7 @@ function renderBag() {
       + `</button>`;
   }
   html += '</div></div>';
-  // 선택 아이템 바 — 이름·설명 + 원터치 액션 버튼(핫바로 이동 / 핫바에서 빼기 / 장착 / 사용 / 손에 들기)
+  // 선택 아이템 바 — 이름·설명 + 원터치 액션 버튼(핫바로 이동 / 핫바에서 빼기 / 장착 / 사용 / 손에 들기 / 🗑️ 버리기)
   const selId = app.bagSel;
   if (selId && ITEMS[selId] && invCount(selId) > 0) {
     const it = ITEMS[selId], n = invCount(selId);
@@ -1135,10 +1140,18 @@ function renderBag() {
       else acts += `<button type="button" class="bsb-btn" data-putbag="${player.hotbar.indexOf(selId)}">핫바에서 빼기</button>`;
       acts += `<button type="button" class="bsb-btn ghost" data-hold="${selId}">${player.heldItem === selId ? '내려놓기' : '손에 들기'}</button>`;
     }
-    if (selId === STARTER_ROCK) acts += `<span class="bsb-fix">🔒 시작 도구 · 영구 1개 고정</span>`;
+    // 20261227b: 🗑️ 버리기 — 🪨 바위(starter_rock)는 시작 기본 도구라 버튼 자체를 띄우지 않는다 (함수 dropInv도 차단)
+    if (selId === STARTER_ROCK) {
+      acts += `<span class="bsb-fix">🔒 시작 도구 · 영구 1개 고정<br>(버릴 수 없어)</span>`;
+    } else if (n > 1) {
+      acts += `<button type="button" class="bsb-btn drop" data-drop="${selId}" data-dropqty="1">🗑️ 1개 버리기</button>`;
+      acts += `<button type="button" class="bsb-btn drop all" data-drop="${selId}" data-dropqty="${n}">전부 버리기</button>`;
+    } else {
+      acts += `<button type="button" class="bsb-btn drop" data-drop="${selId}" data-dropqty="1">🗑️ 버리기</button>`;
+    }
     html += `<div class="bag-selbar on" data-selid="${selId}"><span class="bsb-ico">${it.icon}</span><div class="bsb-info"><b>${it.name} ×${n}</b><span>${it.use || ''}</span></div><div class="bsb-acts">${acts}</div></div>`;
   } else {
-    html += `<div class="bag-selbar"><span class="bsb-hint">👆 가방 칸을 탭하면 이름·설명과 행동 버튼(핫바로 이동 · 핫바에서 빼기 · 장착 · 사용)이 여기 표시돼!</span></div>`;
+    html += `<div class="bag-selbar"><span class="bsb-hint">👆 가방 칸을 탭하면 이름·설명과 행동 버튼(핫바로 이동 · 핫바에서 빼기 · 장착 · 사용 · 버리기)이 여기 표시돼!</span></div>`;
   }
   const keepScroll = dom.bagList.scrollTop;
   dom.bagList.innerHTML = html;
@@ -1167,6 +1180,7 @@ function renderBag() {
   dom.bagList.querySelectorAll('.bag-selbar button[data-hold]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); equipItem(b.dataset.hold); renderCraft(); }));
   dom.bagList.querySelectorAll('.bag-selbar button[data-tohot]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); takeFromBagToHotbar(b.dataset.tohot); }));
   dom.bagList.querySelectorAll('.bag-selbar button[data-putbag]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); putHotbarInBag(+b.dataset.putbag); }));
+  dom.bagList.querySelectorAll('.bag-selbar button[data-drop]').forEach((b) => b.addEventListener('click', (ev) => { ev.preventDefault(); dropInv(b.dataset.drop, +b.dataset.dropqty || 1); }));
 }
 /* ── 20261226b: 🧬 인큐베이터 — 혈청 채취 → 알+혈청 배양(60초) → 알 수령 → 바닥 설치(30분) → 부화 ─────────
    흐름: 🔨 빈 주사기 제작 → 💉 들고 자연(야생) 공룡 탭(빈 주사기 1개 → 혈청 주사기 1개)
@@ -1544,6 +1558,35 @@ function putHotbarInBag(slot) {
   saveWorld('hotbar');
   return true;
 }
+/* ── 20261227b: 🗑️ 가방에서 아이템 버리기 ─────────────────────────────
+   · 일반 아이템: 수량 1개면 1개 삭제, 2개 이상은 '1개 버리기'(qty=1) / '전부 버리기'(qty=n)
+   · 수량이 0이 되면 핫바에서도 제거 → 손에 들고 있었으면 빈손 해제 → 선택 해제 → 즉시 저장
+   · 🪨 바위(starter_rock)는 시작 기본 도구 — 버튼도 없고 이 함수로도 절대 차단한다
+   · 장착 중인 장비는 인벤토리(가방)에서 빠져 있어 버리기 대상이 아니다 — 장비 칸을 탭해 해제하면 가방에 돌아오고 그때 버릴 수 있다
+   · 안장·돌도끼·인큐베이터는 전용 카운터(app.craft)로 수량을 세므로 함께 차감한다 */
+function dropInv(id, qty = 1) {
+  if (id === STARTER_ROCK) { toast('🪨 바위는 시작 기본 도구라 버릴 수 없어!', 2.0); sfx.deny(); return false; }
+  const it = id ? ITEMS[id] : null;
+  const have = it ? invCount(id) : 0;
+  if (!it || have <= 0) return false;
+  const q = Math.max(1, Math.min(have, Math.floor(isFinite(qty) ? qty : 1)));
+  if (id === 'saddle') app.craft.saddle = Math.max(0, (app.craft.saddle || 0) - q);
+  if (id === 'axe') app.craft.axe = Math.max(0, (app.craft.axe || 0) - q);
+  if (id === 'incubator') app.craft.incubator = Math.max(0, (app.craft.incubator || 0) - q);
+  if ((player.inv[id] || 0) > 0) player.inv[id] = Math.max(0, player.inv[id] - q);
+  if (invCount(id) <= 0) {
+    player.inv[id] = 0;
+    if (player.hotbar.includes(id)) { player.hotbar = player.hotbar.filter((x) => x !== id); renderHotbar(); }
+    if (player.heldItem === id) { player.heldItem = null; syncHeldItem(); }
+    if (app.bagSel === id) app.bagSel = null;
+  }
+  toast(`🗑️ ${it.name} ${q}개를 버렸어`, 1.8);
+  sfx.click();
+  updateInvHUD();
+  if (app.craftOpen) renderCraft();
+  saveWorld('drop');
+  return true;
+}
 function renderHotbar() {
   if (!dom.hotbar) return;
   // 20261226a: 실제로 핫바에 올라간 아이템만 그린다 — 새 게임 시작 직후에는 🪨 돌 1칸만
@@ -1836,7 +1879,7 @@ function heldWeaponDmg() {
   if (h === 'wood_spear') return 22;
   if (h === 'torch') return 12;
   if (h === 'wood') return 8;
-  if (h === STARTER_ROCK) return 4; // 20261226f: 🪨 바위(기본 도구)로 대던 타격력 — 돌(전리품)은 재료
+  if (h === STARTER_ROCK) return 14; // 20261227b: 🪨 바위(기본 도구)도 공룡을 때려 약화 — 돌도끼(30)·철도끼(44)보다 약한 초반용 타격 14
   return 14;
 }
 function pressAttack() {
@@ -1846,7 +1889,7 @@ function pressAttack() {
   cooldowns.attack = 0.5;
   explorer.swing();
   const fxx = Math.sin(player.yaw), fzz = Math.cos(player.yaw);
-  const dmg = heldWeaponDmg(), knock = player.heldItem === 'wood' ? 5.4 : player.heldItem === STARTER_ROCK ? 1.2 : 2.2;
+  const dmg = heldWeaponDmg(), knock = player.heldItem === 'wood' ? 5.4 : 2.2; // 20261227b: 🪨 바위도 일반 무기와 같은 넉백 2.2 적용
   let hit = false;
   for (const w of wilds) {
     if (w.exhausted) continue;
@@ -3312,8 +3355,8 @@ function isFoodItem(id) { return dietOfHeld(id) !== undefined; }
 function heldMelee(e, held) {
   const dist = Math.hypot(e.pos.x - player.pos.x, e.pos.z - player.pos.z) - e.radius;
   if (dist > 5.5) { toast('조금 더 가까이 다가가 주세요!', 1.6); sfx.deny(); return true; }
-  if (held === STARTER_ROCK) { toast('🪨 바위는 나무·바위 캐는 기본 도구야! 공룡 약화는 🪓 돌도끼·🔱 나무 창을 만들어 봐', 2.2); sfx.deny(); return true; }
-  if (held === 'stone') { toast('🪨 돌은 제작 재료야! 공룡 약화는 🪓 돌도끼·🔱 나무 창을 만들어 봐', 2.2); sfx.deny(); return true; }
+  // 20261227b: 🪨 바위(starter_rock)로 야생 공룡 타격 허용 · 전리품 돌(stone)은 재료라 여전히 타격 불가
+  if (held === 'stone') { toast('🪨 돌은 제작 재료야! 공룡 약화는 🪨 바위·🪓 돌도끼·🔱 나무 창으로 해 봐', 2.2); sfx.deny(); return true; }
   player.yaw = yawTo(player.pos.x, player.pos.z, e.pos.x, e.pos.z);
   if (held === 'wood') {
     if (e.tamed) { toast('🪵 목재는 야생 공룡을 밀쳐내는 도구야! 동료에게는 조심해', 1.8); return true; }
@@ -3322,9 +3365,12 @@ function heldMelee(e, held) {
     toast('🪵 목재로 공룡을 밀쳐냈다!', 1.4);
     return true;
   }
-  const atk = { axe: [30, 2.5, 1.2], iron_axe: [46, 3.0, 1.6], wood_spear: [22, 3.2, 0.7], stone_spear: [32, 3.4, 1.1], iron_sword: [42, 3.2, 1.4], torch: [12, 1.5, 0.4], dart: [14, 0.5, 4.5], narco: [4, 0.5, 3.0] }[held];
+  const atk = { starter_rock: [14, 2.2, 0], axe: [30, 2.5, 1.2], iron_axe: [46, 3.0, 1.6], wood_spear: [22, 3.2, 0.7], stone_spear: [32, 3.4, 1.1], iron_sword: [42, 3.2, 1.4], torch: [12, 1.5, 0.4], dart: [14, 0.5, 4.5], narco: [4, 0.5, 3.0] }[held];
   if (!atk) return false;
-  if (e.tamed) { toast(`${ITEMS[held].name}은(는) 야생 공룡 약화에 써!`, 1.6); return true; }
+  if (e.tamed) {
+    if (held === STARTER_ROCK) { toast('🪨 바위는 야생 공룡을 약화시킬 때 써! 동료에게는 조심해', 1.6); return true; }
+    toast(`${ITEMS[held].name}은(는) 야생 공룡 약화에 써!`, 1.6); return true;
+  }
   explorer.swing(); cooldowns.attack = 0.4; sfx.hit();
   damageWild(e, atk[0], player.pos, atk[1], atk[2]);
   if (held === 'dart' || held === 'narco') {
@@ -3340,7 +3386,7 @@ function handleHeldOnDino(e, held) {
   if (isFoodItem(held)) {
     const dt = dietOfHeld(held);
     if (dt && e.sp.diet !== dt) { toast(`이 공룡은 ${DIET_LABEL[e.sp.diet]}만 좋아해요! ${ITEMS[held].icon} ${ITEMS[held].name}는 맞지 않아요`, 2.4); sfx.deny(); return true; }
-    if (!e.tamed && !canTameNow(e)) { toast('먼저 ⚔️ 창·도끼로 약하게 만든 뒤 먹이를 줘!', 2.2); sfx.deny(); return true; }
+    if (!e.tamed && !canTameNow(e)) { toast('먼저 🪨 바위·⚔️ 창·도끼로 약하게 만든 뒤 먹이를 줘!', 2.2); sfx.deny(); return true; }
     cooldowns.feed = 0;
     feedEntity(e, dt || e.sp.diet, held);
     return true;
@@ -4886,6 +4932,8 @@ const debug = {
   resolveObstacles, isFreeSpot, settleOutOfObstacles, get colliders() { return world ? world.colliders : []; }, get campColliders() { return world ? world.campColliders : []; }, get campChildren() { return world && world.camp ? world.camp.children.length : -1; },
   get collStaticCount() { return collStaticCount; },
   equipItem, syncHeldItem, updateInvHUD, get heldItem() { return player.heldItem; },
+  // 20261227b: 🎒 가방 용량·버리기 디버그 API
+  dropInv, bagCap, bagUsed, bagSlotCount, get holdDmg() { return heldWeaponDmg(); },
   get craft() { return app.craft; },
   addCompanion(spId, x, z) {
     const sp = SPECIES[spId];
@@ -5393,9 +5441,9 @@ window.__dino = {
         player.inv.explorer_pack = 1; equipSlotItem('explorer_pack'); const cap2 = bagCap();
         player.inv.mega_pack = 1; equipSlotItem('mega_pack'); const cap3 = bagCap();
         const packVis = !!(explorer && explorer.setBackpack);
-        chk('armor-pack-defense', def0 === 0 && def1 === 15 && dmgWithArmor < dmgNoArmor && packVis && cap0 === 30 && cap1 === 50 && cap2 === 70 && cap3 === 110,
+        chk('armor-pack-defense', def0 === 0 && def1 === 15 && dmgWithArmor < dmgNoArmor && packVis && cap0 === 60 && cap1 === 90 && cap2 === 120 && cap3 === 160,
           `def ${def0}→${def1} dmg ${dmgNoArmor}→${dmgWithArmor} caps ${cap0}/${cap1}/${cap2}/${cap3} packVis=${packVis}`);
-        // 아이템별 사용: 음식→동료 회복 / 돌→공룡 타격 안 함 / 빈손→패널 / 안장→즉시 장착
+        // 아이템별 사용: 음식→동료 회복 / 돌→공룡 타격 안 함 / 바위→타격 가능(20261227b) / 빈손→패널 / 안장→즉시 장착
         player.inv = saveInv; player.equip = saveEquip; refreshEquipVisual();
         player.inv = { ...START_INV }; player.inv.meat = 2; player.inv.stone = 2;
         const comp = debug.addCompanion('raptor');
@@ -5403,11 +5451,15 @@ window.__dino = {
         const hpC0 = comp.hp; cooldowns.feed = 0;
         const feedRes = feedEntity(comp, 'meat', 'meat');
         const tamedFed = feedRes === true && comp.hp > hpC0 && player.inv.meat === 1;
-        const w0 = wilds.find((w) => !w.exhausted);
+        const w0 = wilds.find((w) => !w.exhausted && w.stage !== 'baby');
         let stoneDmg = 0, rockDmg = 0;
         if (w0) {
+          // 사거리 안으로 붙여 실제 탭 경로(handleHeldOnDino→heldMelee)로 검사한다
+          const pwx = w0.pos.x + 2.4, pwz = w0.pos.z + 2.4;
+          debug.teleport(pwx, pwz, yawTo(pwx, pwz, w0.pos.x, w0.pos.z)); tick(1 / 60, true);
+          w0.pos.x = player.pos.x + Math.sin(player.yaw) * 2.5; w0.pos.z = player.pos.z + Math.cos(player.yaw) * 2.5; w0.pos.y = heightAt(w0.pos.x, w0.pos.z); w0.hp = w0.maxHp; w0.exhausted = false; w0.stun = 0; syncEntity(w0);
           const h0 = w0.hp; handleHeldOnDino(w0, 'stone'); stoneDmg = h0 - w0.hp; // 돌(재료)은 공룡 타격 불가
-          const h1 = w0.hp; handleHeldOnDino(w0, 'starter_rock'); rockDmg = h1 - w0.hp; // 바위는 채집 도구 — 야생 공룡 약화용 무기도 아니다
+          const h1 = w0.hp; handleHeldOnDino(w0, 'starter_rock'); rockDmg = h1 - w0.hp; // 20261227b: 🪨 바위도 야생 공룡 타격·약화 가능
         }
         player.heldItem = null; syncHeldItem();
         closeInteract(); onTapTarget({ kind: 'dino', e: comp }); const emptyPanel = !dom.interact.classList.contains('hidden');
@@ -5416,7 +5468,7 @@ window.__dino = {
         const saddleTap = comp.saddled === true && app.craft.saddle === 0 && !!comp.rig.saddle && comp.rig.saddle.visible === true;
         closeInteract(); debug.removeCompanion(comp);
         player.heldItem = null; syncHeldItem();
-        chk('item-use-specific', tamedFed && stoneDmg === 0 && rockDmg === 0 && emptyPanel && saddleTap, `feedTamed=${tamedFed} stoneDmg=${stoneDmg} rockDmg=${rockDmg} emptyPanel=${emptyPanel} saddleTap=${saddleTap}`);
+        chk('item-use-specific', tamedFed && stoneDmg === 0 && rockDmg > 0 && emptyPanel && saddleTap, `feedTamed=${tamedFed} stoneDmg=${stoneDmg} rockDmg=${rockDmg} emptyPanel=${emptyPanel} saddleTap=${saddleTap}`);
         // 가방 ↔ 핫바 (20261226f: 가 넓은 그리드에서 칸 선택 → 선택 아이템 바의 '핫바로 이동' / '핫바에서 빼기')
         {
           const hbKeep = [...player.hotbar], invKeep2 = { ...player.inv };
@@ -5546,7 +5598,7 @@ window.__dino = {
         const cells = grid ? [...grid.querySelectorAll('.bag-cell')] : [];
         const ownedN = Object.keys(player.inv).filter((id) => ITEMS[id] && invCount(id) > 0 && !(ITEMS[id].slot && player.equip[ITEMS[id].slot] === id) && !(ITEMS[id].pack && player.equip.pack === id)).length;
         const baseCap = bagCap();
-        const expectSlots = Math.max(25, Math.ceil(baseCap / 5) * 5);
+        const expectSlots = Math.max(30, Math.ceil(baseCap / 5) * 5);
         const cols = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length : 0;
         const emptyCells = cells.filter((c) => c.classList.contains('empty')).length;
         const gridOk = !!grid && cells.length === expectSlots && cells.length >= 22 && cols === 5 && cells.length % 5 === 0
@@ -5603,10 +5655,10 @@ window.__dino = {
         const useBtn = dom.bagList.querySelector('.bag-selbar button[data-use="tonic"]');
         if (useBtn) useBtn.click();
         const useOk = player.hp > hpBeforeUse && player.inv.tonic === 0;
-        // 배낭 확장(+40 → 한도 70) 시 그리드 행 자동 증가(70칸)
+        // 배낭 확장(+60 → 한도 120) 시 그리드 행 자동 증가(120칸) — 20261227b: 기본 60 / 탐험가 배낭 +60
         player.equip.pack = 'explorer_pack'; app.bagSel = null; renderBag();
         const bigCells = dom.bagList.querySelectorAll('.bag-cell').length;
-        const capExpOk = bagCap() === 70 && bigCells === 70 && bigCells % 5 === 0 && bigCells > cells.length;
+        const capExpOk = bagCap() === 120 && bigCells === 120 && bigCells % 5 === 0 && bigCells > cells.length;
         closeCraft();
         player.inv = invKeepG; player.equip = equipKeepG; player.hotbar = hbKeepG; player.heldItem = heldKeepG; player.hp = hpKeepG;
         refreshEquipVisual(); renderHotbar(); updateInvHUD(); app.bagSel = null;
@@ -6409,7 +6461,7 @@ window.__dino = {
         player.equip = { helm: null, chest: null, boots: null, pack: null }; refreshEquipVisual();
         const loadedE = loadWorld(); tick(1 / 60, true);
         const equipOk = loadedE && player.equip.chest === 'leather_armor' && player.equip.helm === 'iron_helm' && player.equip.pack === 'explorer_pack' && player.equip.boots === null;
-        const statOk = playerDefense() === defS && bagCap() === capS && defS === 10 && capS === 70;
+        const statOk = playerDefense() === defS && bagCap() === capS && defS === 10 && capS === 120;
         chk('equip-save-load', e1 && e2 && e3 && savedE && rawEquipOk && equipOk && statOk,
           `def=${defS}→${playerDefense()} cap=${capS}→${bagCap()} rawEquip=${rawEquipOk} load=${loadedE} equip=${JSON.stringify(player.equip)}`);
         player.inv = invKeep; player.equip = equipKeep; app.craft = craftKeep; refreshEquipVisual(); updateInvHUD();
@@ -7002,6 +7054,196 @@ window.__dino = {
           if (net) { net.peers.clear(); net.room = null; net.running = false; net.status = 'solo'; net._emitPeers(); }
           renderMultiUI();
         }
+      }
+
+      // 15) 20261227b: 🎒 기본 인벤토리 용량 30 → 60(2배) · 배낭 +30/+60/+100 ⇒ 90/120/160 · 5열 그리드 max(30, ceil(용량/5)×5) = 기본 12행×5열 60칸
+      {
+        debug.newWorld(); tick(1 / 60, true); closeCraft(); clearPlacedWorkbenches();
+        const invKeepA = { ...player.inv }, eqKeepA = { ...player.equip }, hbKeepA = [...player.hotbar], heldKeepA = player.heldItem, craftKeepA = { ...app.craft };
+        let infoA = '';
+        let baseOk = false, packTextOk = false, capOk = false, fillOk = false, overBlocked = false, gridOk = false, badgeOk = false, craftBadgeOk = false, btnBadgeOk = false;
+        try {
+          baseOk = BASE_BAG === 60 && bagCap() === 60 && bagSlotCount() === 60;
+          packTextOk = ITEMS.small_pack.pack === 30 && ITEMS.explorer_pack.pack === 60 && ITEMS.mega_pack.pack === 100
+            && ITEMS.small_pack.use === '가방 한도 +30' && ITEMS.explorer_pack.use === '가방 한도 +60' && ITEMS.mega_pack.use === '가방 한도 +100';
+          const caps = [];
+          for (const id of ['small_pack', 'explorer_pack', 'mega_pack']) { player.inv[id] = 1; equipSlotItem(id); caps.push(bagCap()); }
+          capOk = caps.join('/') === '90/120/160';
+          player.equip = { helm: null, chest: null, boots: null, pack: null }; refreshEquipVisual();
+          player.inv = { ...START_INV }; player.hotbar = ['starter_rock']; player.heldItem = null; renderHotbar(); syncHeldItem();
+          fillOk = addInv('wood', 59, true) === true && bagUsed() === 60 && bagCap() === 60;
+          overBlocked = addInv('stone', 1, true) === false && (player.inv.stone || 0) === 0 && bagUsed() === 60;
+          updateInvHUD();
+          openCraft('bag'); tick(1 / 60, true);
+          const cells60 = dom.bagList.querySelectorAll('.bag-grid .bag-cell').length;
+          const meta60 = (dom.bagList.querySelector('.bag-meta') || {}).textContent || '';
+          gridOk = cells60 === 60 && cells60 % 5 === 0 && bagSlotCount() === 60;
+          badgeOk = /소지량\s*60\s*\/\s*60/.test(meta60) && /칸\s*\d+\/60/.test(meta60);
+          openCraft('craft');
+          const crTxt = dom.craftRes ? dom.craftRes.textContent.replace(/\s+/g, ' ') : '';
+          craftBadgeOk = /🎒\s*60\/60/.test(crTxt);
+          btnBadgeOk = /가방 60\/60/.test(dom.bagBtn.getAttribute('aria-label') || '');
+          infoA = `BASE=${BASE_BAG} cap=${bagCap()} slots=${bagSlotCount()} packText=${packTextOk} caps=${caps.join('/')} fill=${fillOk} used=${bagUsed()} over=${overBlocked} cells=${cells60} meta="${meta60.trim()}" craft="${crTxt.slice(0, 60)}" btn="${dom.bagBtn.getAttribute('aria-label')}"`;
+        } catch (err) { infoA += ' EXC ' + ((err && err.stack) || err); }
+        closeCraft();
+        player.inv = invKeepA; player.equip = eqKeepA; player.hotbar = hbKeepA; player.heldItem = heldKeepA; app.craft = craftKeepA;
+        refreshEquipVisual(); renderHotbar(); updateInvHUD(); syncHeldItem(); app.bagSel = null;
+        chk('bag-capacity-60', baseOk && packTextOk && capOk && fillOk && overBlocked && gridOk && badgeOk && craftBadgeOk && btnBadgeOk, infoA);
+      }
+
+      // 16) 20261227b: 🗑️ 가방에서 아이템 버리기 — 1개/전부 버리기 · 수량 0 시 핫바·손·선택 해제 · 🪨 바위(starter_rock) 완전 차단(버튼 미노출+함수 차단) · 장비·카운터 아이템 · 저장/복원
+      {
+        debug.newWorld(); tick(1 / 60, true); closeCraft(); clearPlacedWorkbenches();
+        const invKeepB = { ...player.inv }, eqKeepB = { ...player.equip }, hbKeepB = [...player.hotbar], heldKeepB = player.heldItem, craftKeepB = { ...app.craft };
+        let infoB = '';
+        let twoBtnsOk = false, dropFit = false, oneDropOk = false, allGoneOk = false, oneBtnOk = false, hideGoneOk = false, rockNoBtn = false, rockFn = false, equipKeptOk = false, counterOk = false, reloadOk = false;
+        try {
+          player.inv.wood = 5; player.inv.hide = 1; player.inv.tonic = 2;
+          player.hotbar = ['starter_rock', 'wood', 'tonic', 'saddle']; player.heldItem = null;
+          app.craft.saddle = 1; app.craft.axe = 1; player.inv.axe = 1; app.craft.incubator = 1;
+          renderHotbar(); syncHeldItem();
+          openCraft('bag'); tick(1 / 60, true);
+          // (1) 수량 5개(목재) 선택 → '🗑️ 1개 버리기' + '전부 버리기' 두 버튼
+          const woodCell = dom.bagList.querySelector('.bag-cell[data-bagsel="wood"]'); if (woodCell) woodCell.click();
+          const selBar = dom.bagList.querySelector('.bag-selbar');
+          const drops = [...(selBar ? selBar.querySelectorAll('button[data-drop]') : [])];
+          twoBtnsOk = drops.length === 2 && drops[0].dataset.drop === 'wood' && drops[0].dataset.dropqty === '1' && /1개 버리기/.test(drops[0].textContent)
+            && drops[1].dataset.drop === 'wood' && drops[1].dataset.dropqty === '5' && /전부 버리기/.test(drops[1].textContent);
+          // 390px 폭에서도 버튼이 선택 바 밖으로 넘치거나 겹치지 않는다
+          const barR = selBar ? selBar.getBoundingClientRect() : null;
+          const rects = drops.map((b) => b.getBoundingClientRect());
+          let overlap = false;
+          for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) {
+            const a = rects[i], b = rects[j];
+            if (a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) overlap = true;
+          }
+          dropFit = drops.length === 2 && !!barR && !overlap && rects.every((r) => r.width > 0 && r.height >= 16 && r.left >= barR.left - 0.5 && r.right <= barR.right + 0.5 && r.top >= barR.top - 0.5 && r.bottom <= barR.bottom + 0.5);
+          // (2) '1개 버리기' → 목재 5→4, 핫바·선택 유지, 토스트, 즉시 저장
+          drops[0].click();
+          const sv1 = readSave();
+          oneDropOk = player.inv.wood === 4 && player.hotbar.includes('wood') && app.bagSel === 'wood'
+            && /🗑️ 목재 1개를 버렸어/.test(dom.toast.textContent) && !!sv1 && sv1.player.inv.wood === 4;
+          // (3) 손에 목재를 든 상태에서 '전부 버리기'(4개) → 목재 0, 핫바 제거, 빈손, 선택 해제, 저장
+          player.heldItem = 'wood'; syncHeldItem();
+          const allBtn = dom.bagList.querySelector('.bag-selbar button[data-drop="wood"][data-dropqty="4"]'); if (allBtn) allBtn.click();
+          const sv2 = readSave();
+          allGoneOk = player.inv.wood === 0 && !player.hotbar.includes('wood') && !dom.hotbar.querySelector('.hb-slot[data-item="wood"]')
+            && player.heldItem === null && explorer.heldKind === null && app.bagSel === null && !dom.bagList.querySelector('.bag-selbar.on')
+            && /목재 4개를 버렸어/.test(dom.toast.textContent) && !!sv2 && sv2.player.inv.wood === 0;
+          // (4) 수량 1개(가죽) → '🗑️ 버리기' 버튼 1개만
+          const hideCell = dom.bagList.querySelector('.bag-cell[data-bagsel="hide"]'); if (hideCell) hideCell.click();
+          const hideDrops = [...dom.bagList.querySelectorAll('.bag-selbar button[data-drop]')];
+          oneBtnOk = hideDrops.length === 1 && /🗑️ 버리기/.test(hideDrops[0].textContent) && !/전부|1개 버리기/.test(hideDrops[0].textContent) && hideDrops[0].dataset.dropqty === '1';
+          if (hideDrops[0]) hideDrops[0].click();
+          hideGoneOk = (player.inv.hide || 0) === 0 && !dom.bagList.querySelector('.bag-cell[data-bagsel="hide"]');
+          // (5) 🪨 바위(starter_rock): 선택해도 버리기 버튼 자체가 없고, 함수로도 차단 + 안내 토스트
+          const rockCell = dom.bagList.querySelector('.bag-cell[data-bagsel="starter_rock"]'); if (rockCell) rockCell.click();
+          const rockBar = dom.bagList.querySelector('.bag-selbar');
+          rockNoBtn = !!rockCell && !!rockBar && rockBar.dataset.selid === 'starter_rock' && !rockBar.querySelector('button[data-drop]') && /버릴 수 없/.test(rockBar.textContent);
+          const rockRet = dropInv('starter_rock', 1);
+          rockFn = rockRet === false && player.inv.starter_rock === 1 && player.hotbar.includes('starter_rock')
+            && dom.toast.textContent === '🪨 바위는 시작 기본 도구라 버릴 수 없어!';
+          // (6) 장착 중 장비: 1개를 착용하면 가방 칸에서 사라지고(용량 90) 버리기 불가 — 장비 칸 탭으로 해제하면 가방에 돌아오고, 그때 버리면 인벤토리에서 정상 차감(용량 60)
+          player.inv.small_pack = 1;
+          const eqRet = equipSlotItem('small_pack');
+          const capEq = bagCap();
+          const packHiddenEq = !dom.bagList.querySelector('.bag-cell[data-bagsel="small_pack"]');
+          const packDropWhileEq = dropInv('small_pack', 1);
+          const keptWhileEq = packDropWhileEq === false && player.equip.pack === 'small_pack' && bagCap() === 90 && capEq === 90;
+          const packEqSlot = dom.bagList.querySelector('.bag-eq-slot[data-eqslot="pack"]'); if (packEqSlot) packEqSlot.click(); // 해제 → 가방에 돌아온다
+          const uneqOk = player.equip.pack === null && player.inv.small_pack === 1 && bagCap() === 60
+            && !!dom.bagList.querySelector('.bag-cell[data-bagsel="small_pack"]');
+          const packCell = dom.bagList.querySelector('.bag-cell[data-bagsel="small_pack"]'); if (packCell) packCell.click();
+          const packDrop = dom.bagList.querySelector('.bag-selbar button[data-drop="small_pack"]'); if (packDrop) packDrop.click();
+          equipKeptOk = eqRet === true && packHiddenEq && keptWhileEq && uneqOk && (player.inv.small_pack || 0) === 0 && player.equip.pack === null && bagCap() === 60
+            && !dom.bagList.querySelector('.bag-cell[data-bagsel="small_pack"]');
+          // (7) 전용 카운터 아이템(안장·돌도끼·인큐베이터)도 가방에서 버릴 수 있다 → 카운터 0 + 핫바·손 해제
+          player.heldItem = 'saddle'; syncHeldItem();
+          const clickDrop = (id) => { const c = dom.bagList.querySelector(`.bag-cell[data-bagsel="${id}"]`); if (c) c.click(); const b = dom.bagList.querySelector(`.bag-selbar button[data-drop="${id}"]`); if (b) b.click(); return !!b; };
+          const ds = clickDrop('saddle'), da = clickDrop('axe'), di = clickDrop('incubator');
+          counterOk = ds && da && di && app.craft.saddle === 0 && !player.hotbar.includes('saddle') && player.heldItem === null
+            && app.craft.axe === 0 && (player.inv.axe || 0) === 0 && app.craft.incubator === 0;
+          // (8) 저장 → 다시 불러오기: 버린 아이템은 없고 🪨 바위는 1개 그대로, 배낭 해제 상태·한도 60 유지
+          saveWorld('selftest-drop');
+          const loadedB = loadWorld(); tick(1 / 60, true);
+          reloadOk = loadedB === true && player.inv.starter_rock === 1 && player.hotbar[0] === 'starter_rock'
+            && !(player.inv.wood > 0) && !(player.inv.hide > 0) && (player.inv.small_pack || 0) === 0 && player.equip.pack === null && bagCap() === 60
+            && app.craft.saddle === 0 && app.craft.axe === 0 && app.craft.incubator === 0 && !player.hotbar.includes('wood') && !player.hotbar.includes('saddle');
+          infoB += ` [reload=${loadedB} rock=${player.inv.starter_rock} hb0=${player.hotbar[0]} pack=${player.equip.pack} cap=${bagCap()} s=${app.craft.saddle} a=${app.craft.axe} i=${app.craft.incubator}] `;
+          infoB = `twoBtns=${twoBtnsOk} fit=${dropFit} oneDrop=${oneDropOk} allGone=${allGoneOk} oneBtn=${oneBtnOk} hideGone=${hideGoneOk} rockNoBtn=${rockNoBtn} rockFn=${rockFn} equipKept=${equipKeptOk} counter=${counterOk}(s${app.craft.saddle},a${app.craft.axe},i${app.craft.incubator}) reload=${reloadOk} vp=${innerWidth}x${innerHeight} ` + infoB;
+        } catch (err) { infoB += ' EXC ' + ((err && err.stack) || err); }
+        closeCraft();
+        player.inv = invKeepB; player.equip = eqKeepB; player.hotbar = hbKeepB; player.heldItem = heldKeepB; app.craft = craftKeepB;
+        refreshEquipVisual(); renderHotbar(); updateInvHUD(); syncHeldItem(); app.bagSel = null;
+        chk('bag-drop-item', twoBtnsOk && dropFit && oneDropOk && allGoneOk && oneBtnOk && hideGoneOk && rockNoBtn && rockFn && equipKeptOk && counterOk && reloadOk, infoB);
+      }
+
+      // 17) 20261227b: 🪨 바위(starter_rock)로 야생 공룡 때리기 — 탭·공격 경로 모두 14 대미지 · HP 감소·약화(길들이기 가능) · 전리품 돌(stone)은 여전히 타격 불가 · 동료 보호
+      {
+        debug.newWorld(); tick(1 / 60, true); closeCraft(); clearPlacedWorkbenches();
+        const invKeepS = { ...player.inv }, hbKeepS = [...player.hotbar], heldKeepS = player.heldItem;
+        let infoS = '';
+        let dmgTapOk = false, dmgPressOk = false, weakenOk = false, feedOk = false, stoneBlockedOk = false, tamedSafeOk = false, useTextOk = false;
+        try {
+          const w = wilds.find((x) => !x.exhausted && x.stage !== 'baby' && x.sp.id === 'raptor' && x.maxHp >= 100) || wilds.find((x) => !x.exhausted && x.stage !== 'baby' && x.maxHp >= 100);
+          if (w) {
+            w.stun = 0; w.exhausted = false; w.hp = w.maxHp; w.tame = 0; w.state = 'idle'; w.stateT = 8; w.retaliateT = 0; w.fleeT = 0;
+            const p = findLandNear(w.pos.x + 2.4, w.pos.z + 2.4, 30);
+            debug.teleport(p.x, p.z, yawTo(p.x, p.z, w.pos.x, w.pos.z)); tick(1 / 60, true);
+            const putFront = () => { w.pos.x = player.pos.x + Math.sin(player.yaw) * 2.6; w.pos.z = player.pos.z + Math.cos(player.yaw) * 2.6; w.pos.y = heightAt(w.pos.x, w.pos.z); syncEntity(w); };
+            putFront();
+            player.heldItem = 'starter_rock'; syncHeldItem();
+            const notYetTame = !canTameNow(w) && w.hp / w.maxHp > 0.8;
+            const hp0 = w.hp, fl0 = floaters.length;
+            cooldowns.attack = 0;
+            const tapRet = handleHeldOnDino(w, 'starter_rock'); // 탭 경로(heldMelee) 그대로
+            const dmg1 = hp0 - w.hp;
+            const floatOk = floaters.slice(fl0).some((f) => f.el.textContent === '-14' && f.el.classList.contains('dmg'));
+            dmgTapOk = tapRet === true && dmg1 === 14 && notYetTame && cooldowns.attack > 0 && w.lastHitT === app.time && floatOk
+              && explorer.heldKind === 'starter_rock' && heldWeaponDmg() === 14 && ITEMS.starter_rock.cat === 'tool';
+            // 공격 버튼·Space 경로(pressAttack)에서도 같은 14 대미지 + 넉백
+            putFront(); w.stun = 0; w.state = 'idle'; w.retaliateT = 0; w.fleeT = 0;
+            const hp1 = w.hp, kx0 = w.knock.x, kz0 = w.knock.z;
+            cooldowns.attack = 0; pressAttack();
+            const dmg2 = hp1 - w.hp;
+            const kd = Math.hypot(w.knock.x - kx0, w.knock.z - kz0);
+            dmgPressOk = dmg2 === 14 && kd > 1; // 넉백 2.2 × 3.2 = 7.04
+            // 반복 타격 → HP 80% 이하 약화 → 길들이기 가능 → 먹이 주면 게이지 상승
+            let hits = 0;
+            for (let i = 0; i < 40 && !canTameNow(w) && !w.exhausted; i++) { w.stun = 0; handleHeldOnDino(w, 'starter_rock'); hits++; }
+            const ratio = w.hp / w.maxHp;
+            weakenOk = canTameNow(w) && ratio <= TAME_HP_RATIO + 1e-6 && !w.exhausted && w.hp > 0;
+            const diet = w.sp.diet === 'fish' ? 'fish' : w.sp.diet;
+            player.inv[diet] = Math.max(player.inv[diet] || 0, 1);
+            cooldowns.feed = 0; const tame0 = w.tame || 0;
+            const fed = feedEntity(w, w.sp.diet, diet);
+            feedOk = fed === true && (w.tame || 0) > tame0;
+            infoS += `wt=${w.sp.id} hp=${hp0}→${w.hp}/${w.maxHp}(${(ratio * 100).toFixed(0)}%) dmg=${dmg1}/${dmg2} hits=${hits} tame=${tame0}→${(w.tame || 0).toFixed(1)} `;
+          }
+          // 전리품 돌(stone)은 제작 재료 — 여전히 공룡 타격 불가
+          const w2 = wilds.find((x) => !x.exhausted && x.stage !== 'baby' && x.maxHp >= 40);
+          if (w2) {
+            w2.stun = 0; w2.hp = w2.maxHp; w2.state = 'idle'; w2.stateT = 8; w2.retaliateT = 0; w2.fleeT = 0;
+            const p2 = findLandNear(w2.pos.x + 2.4, w2.pos.z + 2.4, 30);
+            debug.teleport(p2.x, p2.z, yawTo(p2.x, p2.z, w2.pos.x, w2.pos.z)); tick(1 / 60, true);
+            w2.pos.x = player.pos.x + Math.sin(player.yaw) * 2.6; w2.pos.z = player.pos.z + Math.cos(player.yaw) * 2.6; w2.pos.y = heightAt(w2.pos.x, w2.pos.z); syncEntity(w2);
+            const hS = w2.hp; const rS = handleHeldOnDino(w2, 'stone');
+            stoneBlockedOk = rS === true && w2.hp === hS && /돌은 제작 재료야/.test(dom.toast.textContent);
+          }
+          // 길들인 동료에게는 바위로 피해를 주지 않는다
+          const comp = debug.addCompanion('raptor'); comp.mode = 'stay';
+          player.heldItem = 'starter_rock'; syncHeldItem();
+          const ch0 = comp.hp;
+          handleHeldOnDino(comp, 'starter_rock');
+          tamedSafeOk = comp.hp === ch0 && /야생 공룡/.test(dom.toast.textContent);
+          debug.removeCompanion(comp);
+          useTextOk = /공룡/.test(ITEMS.starter_rock.use) && /약화/.test(ITEMS.starter_rock.use) && /나무·바위/.test(ITEMS.starter_rock.use);
+          infoS += `stoneBlocked=${stoneBlockedOk} tamedSafe=${tamedSafeOk} useText=${useTextOk}`;
+        } catch (err) { infoS += ' EXC ' + ((err && err.stack) || err); }
+        closeInteract(); closeCraft(); player.heldItem = null; syncHeldItem();
+        player.inv = invKeepS; player.hotbar = hbKeepS; player.heldItem = heldKeepS;
+        renderHotbar(); updateInvHUD(); syncHeldItem();
+        chk('starter-rock-hit-dino', dmgTapOk && dmgPressOk && weakenOk && feedOk && stoneBlockedOk && tamedSafeOk && useTextOk, infoS);
       }
 
       // 최종 렌더·정리

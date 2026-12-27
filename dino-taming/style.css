@@ -766,7 +766,7 @@ button { font-family: inherit; color: inherit; }
 .bag-selbar .bsb-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .bag-selbar .bsb-info b { font-size: 12.5px; font-weight: 900; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bag-selbar .bsb-info span { font-size: 10.5px; color: rgba(255, 255, 255, 0.74); line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.bag-selbar .bsb-acts { flex: none; display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; max-width: 46%; }
+.bag-selbar .bsb-acts { flex: none; display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; max-width: 54%; }
 .bag-selbar .bsb-btn {
   padding: 6px 8px; border-radius: 8px; cursor: pointer; touch-action: manipulation; white-space: nowrap;
   border: 1px solid rgba(255, 210, 130, 0.55); background: rgba(255, 170, 80, 0.2); color: #ffe4b8;
@@ -774,6 +774,9 @@ button { font-family: inherit; color: inherit; }
 }
 .bag-selbar .bsb-btn.hot { border-color: rgba(150, 220, 255, 0.6); background: rgba(70, 160, 230, 0.24); color: #e2f4ff; }
 .bag-selbar .bsb-btn.ghost { border-color: rgba(255, 255, 255, 0.25); background: rgba(255, 255, 255, 0.08); color: #eee; }
+/* 20261227b: 🗑️ 버리기 버튼 — 일반(1개)과 전부 버리기(빨간 강조) */
+.bag-selbar .bsb-btn.drop { border-color: rgba(255, 130, 120, 0.55); background: rgba(210, 70, 60, 0.22); color: #ffd6d0; }
+.bag-selbar .bsb-btn.drop.all { border-color: rgba(255, 110, 100, 0.85); background: rgba(190, 45, 40, 0.42); color: #fff; }
 .bag-selbar .bsb-btn:active { transform: scale(0.94); }
 .bag-selbar .bsb-fix { font-size: 10px; font-weight: 800; color: #ffe6ae; line-height: 1.25; text-align: right; }
 .bag-selbar .bsb-hint { font-size: 11px; color: rgba(255, 255, 255, 0.68); line-height: 1.4; }

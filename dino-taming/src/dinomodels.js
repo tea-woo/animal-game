@@ -1,8 +1,8 @@
 // DINO TAMER — 공룡 54종 3D 모델 & 절차적 애니메이션
-import THREE from './three.js?v=20261227a';
-import { skinTexture, dinoSkinTexture, sailTexture, SKIN_STYLE, SAIL_STYLE } from './textures.js?v=20261227a';
-import { clamp, lerp, smoothstep, rgb, mixRgb, TAU } from './util.js?v=20261227a';
-import { SPECIES } from './species.js?v=20261227a';
+import THREE from './three.js?v=20261227b';
+import { skinTexture, dinoSkinTexture, sailTexture, SKIN_STYLE, SAIL_STYLE } from './textures.js?v=20261227b';
+import { clamp, lerp, smoothstep, rgb, mixRgb, TAU } from './util.js?v=20261227b';
+import { SPECIES } from './species.js?v=20261227b';
 
 /* ── 공용 머티리얼·지오메트리 헬퍼 ─────────────────── */
 const vcolMats = {}, colMats = {}, plainMats = {};

@@ -1,5 +1,5 @@
 // DINO TAMER — 절차적 캔버스 텍스처 (픽셀 비늘·종별 무늬, 지면, 빛망울, 하늘, 구름, 하트)
-import THREE from './three.js?v=20261227a';
+import THREE from './three.js?v=20261227b';
 
 function cv(w, h) {
   const c = document.createElement('canvas');
